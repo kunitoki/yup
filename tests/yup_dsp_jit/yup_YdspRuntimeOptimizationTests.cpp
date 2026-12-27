@@ -935,6 +935,52 @@ TEST_F (YdspRuntimeOptimizationTests, InvalidConstantRingUpdateReadsZeroAndDisca
         }
 }
 
+TEST_F (YdspRuntimeOptimizationTests, RoundedIncrementsRespectMaskChangesAndNonFiniteInputs)
+{
+    const auto source = R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state int position, mask;
+            process {
+                let x = in * 0.5;
+                let step = int ((x - rint (x)) * 16.0);
+                position = (position + step) & mask;
+                mask = select (in < 0.0, 7, 31);
+                out = float (position);
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP";
+
+    const auto inf = std::numeric_limits<float>::infinity();
+    const std::array input { 0.5f, -1.0f, 3.0f, 1.5f, inf, -inf, std::numeric_limits<float>::quiet_NaN(), 0.25f, -0.75f };
+    for (const bool fastMath : { false, true })
+    {
+        YdspCompileOptions options;
+        options.fastMath = fastMath;
+        auto graph = yup::test::patches::compilePatch (source, compiler, options);
+        ASSERT_NE (nullptr, graph);
+        ASSERT_TRUE (graph->prepare (48000.0, 9).wasOk());
+        std::array<float, input.size()> output {};
+        const YdspInputBuffer inputs[] { Span<const float> (input) };
+        YdspOutputBuffer outputs[] { Span<float> (output) };
+        int position = 0, mask = 0;
+        for (int block = 0; block < 2; ++block)
+        {
+            ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, 9 }));
+            for (size_t i = 0; i < input.size(); ++i)
+            {
+                const auto x = input[i] * 0.5f;
+                const int step = std::isfinite (x) ? static_cast<int> ((x - std::rint (x)) * 16.0f) : 0;
+                position = (position + step) & mask;
+                mask = x < 0.0f ? 7 : 31;
+                EXPECT_EQ (position, output[i]) << i;
+            }
+        }
+    }
+}
+
 TEST_F (YdspRuntimeOptimizationTests, ProvenRingTapsSurviveWrapsParameterChangesAndReset)
 {
     const auto source = R"YDSP(

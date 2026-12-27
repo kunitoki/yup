@@ -163,6 +163,21 @@ bool YdspOptimizer::factorOppositeMixRows (YdspIrFunction& fn)
     if (gains.empty())
         return false;
 
+    const auto productOf = [&] (const YdspIrInst& op) -> std::optional<std::pair<int, float>>
+    {
+        if (op.op != Op::mulF || ! counts.definedOnce (op.result) || op.keepsSeparateRounding || op.keepsOrder)
+            return std::nullopt;
+        const bool gainFirst = gains.contains (op.a);
+        const int signal = gainFirst ? op.b : op.a;
+        const auto factor = gains.find (gainFirst ? op.a : op.b);
+        if (factor == gains.end() || ! counts.definedOnce (signal) || fn.laneCountOf (signal) != fn.laneCountOf (op.result))
+            return std::nullopt;
+        const auto gain = static_cast<float> (factor->second);
+        if (! std::isfinite (gain) || gain == 0.0f)
+            return std::nullopt;
+        return std::pair { signal, gain };
+    };
+
     bool changed = false;
     for (auto& block : fn.blocks)
     {
@@ -173,21 +188,18 @@ bool YdspOptimizer::factorOppositeMixRows (YdspIrFunction& fn)
         if (! fastMath)
         {
             // Share x*k with x*(-k) without moving any addition in the dot product.
-            std::map<std::pair<int, double>, int> products;
+            std::map<std::pair<int, float>, int> products;
             std::map<int, int> opposite;
             for (auto& op : ops)
             {
-                if (op.keepsSeparateRounding || fn.laneCountOf (op.result) < 2 || fn.valueTypes[op.result] != YdspValueType::float32Type)
+                if (op.keepsSeparateRounding || op.keepsOrder || fn.laneCountOf (op.result) < 2 || fn.valueTypes[op.result] != YdspValueType::float32Type)
                     continue;
-                if (op.op == Op::mulF && gains.contains (op.a) && counts.definedOnce (op.b) && counts.definedOnce (op.result))
+                if (const auto product = productOf (op))
                 {
-                    const auto gain = static_cast<float> (gains.at (op.a));
-                    if (! std::isfinite (gain) || gain == 0.0f || fn.laneCountOf (op.b) != fn.laneCountOf (op.result))
-                        continue;
-                    if (const auto it = products.find ({ op.b, -gain }); it != products.end())
+                    if (const auto it = products.find ({ product->first, -product->second }); it != products.end())
                         opposite.emplace (op.result, it->second);
                     else
-                        products.emplace (std::make_pair (op.b, gain), op.result);
+                        products.emplace (*product, op.result);
                 }
                 else if (op.op == Op::addF && opposite.contains (op.b))
                 {
@@ -199,29 +211,29 @@ bool YdspOptimizer::factorOppositeMixRows (YdspIrFunction& fn)
             continue;
         }
 
-        std::map<int, const YdspIrInst*> defs;
+        std::map<int, const YdspIrInst*> sums;
+        std::map<int, std::pair<int, float>> products;
         std::map<size_t, std::vector<int>> rows;
         for (size_t i = 0; i < ops.size(); ++i)
         {
             const auto& op = ops[i];
-            if (counts.definedOnce (op.result) && ! op.keepsSeparateRounding
-                && (op.op == Op::addF || op.op == Op::mulF))
-                defs.emplace (op.result, &op);
+            if (op.op == Op::addF && counts.definedOnce (op.result) && ! op.keepsSeparateRounding && ! op.keepsOrder)
+                sums.emplace (op.result, &op);
+            else if (const auto product = productOf (op))
+                products.emplace (op.result, *product);
             if (op.op != Op::storeOutput || fn.laneCountOf (op.b) < 2)
                 continue;
             std::vector<int> row;
             int v = op.b;
-            while (defs.count (v) && defs.at (v)->op == Op::addF && row.size() < 16)
+            while (sums.contains (v) && row.size() < 16)
             {
-                row.push_back (defs.at (v)->b);
-                v = defs.at (v)->a;
+                row.push_back (sums.at (v)->b);
+                v = sums.at (v)->a;
             }
             row.push_back (v);
             const auto isProduct = [&] (int term)
             {
-                const auto it = defs.find (term);
-                return it != defs.end() && it->second->op == Op::mulF && gains.count (it->second->a)
-                    && counts.definedOnce (it->second->b) && fn.laneCountOf (term) == fn.laneCountOf (op.b);
+                return products.contains (term) && fn.laneCountOf (term) == fn.laneCountOf (op.b);
             };
             if (row.size() >= 4 && std::all_of (row.begin(), row.end(), isProduct))
                 rows.emplace (i, std::move (row));
@@ -238,11 +250,13 @@ bool YdspOptimizer::factorOppositeMixRows (YdspIrFunction& fn)
                 std::vector<int> common, opposite;
                 for (size_t k = left.size(); k-- > 0;)
                 {
-                    const auto& a = *defs.at (left[k]);
-                    const auto& b = *defs.at (right[k]);
-                    if (left[k] == right[k])
+                    const auto& [signalA, gainA] = products.at (left[k]);
+                    const auto& [signalB, gainB] = products.at (right[k]);
+                    if (signalA != signalB)
+                        break;
+                    if (gainA == gainB)
                         common.push_back (left[k]);
-                    else if (a.b == b.b && gains.at (a.a) == -gains.at (b.a))
+                    else if (gainA == -gainB)
                         opposite.push_back (left[k]);
                     else
                         break;

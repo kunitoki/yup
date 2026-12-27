@@ -66,7 +66,7 @@ public:
 
         // A forward-only conditional prefix stays intact on both paths. Only
         // the unconditional suffix can contribute to the fixed-point proof.
-        if (bodyIndex != 2 && (fn.fastMath || bodyIndex > 5 || fn.getInstructionCount() > 256))
+        if (bodyIndex != 2 && ((fn.fastMath && vectorWidth != 4) || bodyIndex > 5 || fn.getInstructionCount() > 256))
             return false;
         for (int b = 2; b < bodyIndex; ++b)
         {
@@ -1259,6 +1259,227 @@ private:
         return true;
     }
 
+    // Probe a linear update with four unit states in parallel and a unit input
+    // separately. Its input may come from arbitrary per-sample processing.
+    void packLinearFeedback (YdspIrBlock& setup, YdspIrBlock& hot, YdspIrBlock& finish, const YdspIrLoop& loop)
+    {
+        using Op = YdspIrOp;
+        constexpr auto real = YdspValueType::float32Type;
+        if (hot.insts.size() > 128)
+            return;
+
+        std::vector<int> states, updates;
+        for (const auto& op : hot.insts)
+            if (op.op == Op::movF)
+            {
+                if (op.result < 0 || op.result >= numValues || ! isCarried[op.result] || fn.valueTypes[op.result] != real
+                    || op.keepsOrder || op.keepsSeparateRounding)
+                    return;
+                states.push_back (op.result);
+                updates.push_back (op.a);
+            }
+        if (states.size() != static_cast<size_t> (vectorWidth))
+            return;
+
+        std::vector<bool> fixed (fn.valueTypes.size()), linear (fn.valueTypes.size());
+        for (const auto* block : { &fn.blocks.front(), &setup })
+            for (const auto& op : block->insts)
+                if (op.result >= 0)
+                    fixed[op.result] = true;
+        for (int b = 2; b < bodyIndex; ++b)
+            for (const auto& op : fn.blocks[b].insts)
+            {
+                fixed[op.result] = false;
+                for (int state : states)
+                    if ((isValueIdOperand (op.op, 0) && op.a == state) || op.b == state || op.c == state || op.result == state)
+                        return;
+            }
+        for (const auto& op : hot.insts)
+            if (op.result >= 0)
+                fixed[op.result] = false;
+        for (int state : states)
+            linear[state] = true;
+
+        // Follow the state dependencies. Independent work, including a late
+        // input load, stays in sample order before the packed update.
+        int input = -1, output = -1;
+        bool writing = false;
+        std::array<int, 4> deltas { -1, -1, -1, -1 };
+        YdspIrBlock step;
+        std::vector<const YdspIrInst*> arithmetic;
+        for (const auto& op : hot.insts)
+        {
+            if (op.op == Op::movI)
+            {
+                step.insts.push_back (op);
+                continue;
+            }
+            if (op.op == Op::movF)
+            {
+                // Every lane must have a row. A later move could otherwise
+                // read an already updated state instead of the old vector.
+                if (op.a < 0 || ! linear[op.a] || std::find (states.begin(), states.end(), op.a) != states.end())
+                    return;
+                writing = true;
+                continue;
+            }
+            if (writing)
+                return;
+            if (op.op == Op::storeOutput && op.a == loop.induction && (output < 0 || op.b == output))
+            {
+                output = op.b;
+                if (! linear[output])
+                    return;
+                continue;
+            }
+            if (op.result < 0)
+                return;
+            if (! (isValueIdOperand (op.op, 0) && op.a >= 0 && linear[op.a])
+                && ! (op.b >= 0 && linear[op.b]) && ! (op.c >= 0 && linear[op.c]))
+            {
+                if (output >= 0)
+                    return;
+                step.insts.push_back (op);
+                continue;
+            }
+            if ((op.op != Op::mulF && op.op != Op::addF && op.op != Op::subF)
+                || op.keepsOrder || op.keepsSeparateRounding || op.a < 0 || op.b < 0
+                || fn.valueTypes[op.result] != real || linear[op.result])
+                return;
+            if (op.op == Op::mulF && fixed[op.a] == fixed[op.b])
+                return;
+            for (int v : { op.a, op.b })
+            {
+                if (linear[v] || (op.op == Op::mulF && fixed[v]))
+                    continue;
+                if (fixed[v] || input >= 0)
+                    return;
+                input = v;
+                linear[v] = true;
+            }
+            linear[op.result] = true;
+            arithmetic.push_back (&op);
+            if (op.op == Op::addF)
+                for (int j = 0; j < 4; ++j)
+                    if (op.result == updates[j] && (op.a == states[j] || op.b == states[j]))
+                        deltas[j] = op.a == states[j] ? op.b : op.a;
+        }
+        // The packed update still needs four broadcasts, five products, the
+        // sum tree and a dot product for the output.
+        if (input < 0 || output < 0 || arithmetic.size() <= 20)
+            return;
+        const bool incremental = std::find (deltas.begin(), deltas.end(), -1) == deltas.end();
+        const int* contributions = incremental ? deltas.data() : updates.data();
+
+        fn.valueLanes.resize (fn.valueTypes.size(), 1);
+        const auto emit = [&] (YdspIrBlock& block, Op op, int a, int b = -1, int lanes = 4, int lane = -1)
+        {
+            const int id = newValue (real);
+            fn.valueLanes[id] = lanes;
+            block.insts.push_back ({ op, id, a, b, -1, lane });
+            return id;
+        };
+        const int zero = newValue (real), one = newValue (real);
+        setup.insts.push_back ({ Op::constF, zero });
+        setup.insts.push_back ({ Op::constF, one, -1, -1, -1, -1, 1.0 });
+        std::vector<int> row (linear.size(), -1), gain (linear.size(), -1);
+        row[input] = emit (setup, Op::vsplat, zero);
+        gain[input] = one;
+        int state = -1;
+        int basis[4];
+        for (int i = 0; i < 4; ++i)
+        {
+            basis[i] = row[states[i]] = emit (setup, Op::vinsertF, -1, one, 4, i);
+            gain[states[i]] = zero;
+            state = emit (setup, Op::vinsertF, state, states[i], 4, i);
+        }
+        for (const auto* inst : arithmetic)
+        {
+            const auto& op = *inst;
+            for (int v : { op.a, op.b })
+                if (fixed[v] && row[v] < 0)
+                {
+                    row[v] = emit (setup, Op::vsplat, v);
+                    gain[v] = v;
+                }
+            row[op.result] = emit (setup, op.op, row[op.a], row[op.b]);
+            gain[op.result] = emit (setup, op.op, gain[op.a], gain[op.b], 1);
+        }
+
+        // Positive pivots of (1 - margin) I - |A| prove contraction in some
+        // weighted max norm, without assuming an ordering or tuning weights.
+        // Cross-multiply during elimination so rejected matrices never divide by zero.
+        const int limit = newValue (real);
+        setup.insts.push_back ({ Op::constF, limit, -1, -1, -1, -1, 1.0 - 1.0 / 65536.0 });
+        const int limits = emit (setup, Op::vsplat, limit);
+        int test[4];
+        for (int i = 0; i < 4; ++i)
+            test[i] = emit (setup, Op::subF, emit (setup, Op::mulF, basis[i], limits), emit (setup, Op::absF, row[updates[i]]));
+
+        int valid = -1, drive = -1;
+        for (int i = 0; i < 4; ++i)
+        {
+            const int pivot = emit (setup, Op::vextractF, test[i], -1, 1, i);
+            const int bounded = newValue (YdspValueType::boolType);
+            setup.insts.push_back ({ Op::gtF, bounded, pivot, zero });
+            if (valid < 0)
+                valid = bounded;
+            else
+            {
+                const int both = newValue (YdspValueType::boolType);
+                setup.insts.push_back ({ Op::andB, both, valid, bounded });
+                valid = both;
+            }
+            const int diagonal = emit (setup, Op::vsplat, pivot);
+            for (int j = i + 1; j < 4; ++j)
+            {
+                const int factor = emit (setup, Op::vsplat, emit (setup, Op::vextractF, test[j], -1, 1, i));
+                test[j] = emit (setup, Op::subF, emit (setup, Op::mulF, diagonal, test[j]), emit (setup, Op::mulF, factor, test[i]));
+            }
+            drive = emit (setup, Op::vinsertF, drive, gain[contributions[i]], 4, i);
+        }
+        setup.term = YdspIrTerm::branchIf;
+        setup.termCond = valid;
+        setup.termTarget = loop.headerBlock;
+        setup.termTarget2 = loop.settledFallback;
+
+        const int sum = emit (step, Op::vreduceAddF, emit (step, Op::mulF, row[output], state), -1, 1);
+        const int y = emit (step, Op::addF, sum, emit (step, Op::mulF, gain[output], input, 1), 1);
+        for (auto op : hot.insts)
+            if (op.op == Op::storeOutput)
+            {
+                op.b = y;
+                step.insts.push_back (op);
+            }
+
+        // Transpose the increments, not the next states: small corrections
+        // should not round away in a coefficient close to one.
+        int products[4];
+        for (int half = 0; half < 2; ++half)
+        {
+            const int even = emit (setup, Op::vinterleaveF, row[contributions[0]], row[contributions[2]], 4, half);
+            const int odd = emit (setup, Op::vinterleaveF, row[contributions[1]], row[contributions[3]], 4, half);
+            for (int k = 0; k < 2; ++k)
+            {
+                const int lane = 2 * half + k;
+                const int column = emit (setup, Op::vinterleaveF, even, odd, 4, k);
+                const int value = emit (step, Op::vextractF, state, -1, 1, lane);
+                products[lane] = emit (step, Op::mulF, column, emit (step, Op::vsplat, value));
+                finish.insts.push_back ({ Op::vextractF, states[lane], state, -1, -1, lane });
+            }
+        }
+        const int driven = emit (step, Op::mulF, drive, emit (step, Op::vsplat, input));
+        const int left = emit (step, Op::addF, emit (step, Op::addF, driven, products[0]), products[1]);
+        const int right = emit (step, Op::addF, products[2], products[3]);
+        if (incremental)
+            step.insts.push_back ({ Op::addF, state, state, emit (step, Op::addF, left, right) });
+        else
+            step.insts.push_back ({ Op::addF, state, left, right });
+        hot.insts = std::move (step.insts);
+        fn.vectorized = true;
+        fn.vectorWidth = 4;
+    }
+
     // A single control has to save a math call to pay for its check.
     bool specializeSettledControls (const YdspIrLoop& loop, int minUpdates)
     {
@@ -1286,14 +1507,20 @@ private:
             if (defined[dst] || (node.writesCarried && (! fixed[dst] || (inst.op != YdspIrOp::movF && inst.op != YdspIrOp::movI))))
                 return false;
             defined[dst] = true;
+            // Hoisting a scalar math call does not require a SIMD implementation.
             fixed[dst] = (node.isVectorizableOp && ! node.isLoadInput)
+                      || (fn.valueTypes[dst] == YdspValueType::float32Type && isTranscendental (inst.op))
                       || (inst.op == YdspIrOp::selectB && fn.valueTypes[dst] == YdspValueType::boolType)
                       || inst.op == YdspIrOp::ftoi || inst.op == YdspIrOp::addI
                       || inst.op == YdspIrOp::minI || inst.op == YdspIrOp::maxI;
             if (node.writesCarried && inst.op == YdspIrOp::movF && node.opNode[0] < 0)
                 ++updates;
         }
-        if (updates < minUpdates)
+        // A single moving control normally favors distribution. Only displace
+        // that choice if the settled copy can also pack the feedback itself.
+        const bool canPack = fn.fastMath && vectorWidth == 4;
+        const bool requirePacking = fn.fastMath && (bodyIndex != 2 || updates < minUpdates);
+        if (updates == 0 || (updates < minUpdates && ! canPack))
             return false;
 
         // Keep coupled arithmetic (e.g. a quadrature oscillator) out of the guard.
@@ -1340,8 +1567,8 @@ private:
         } while (changed);
 
         const auto settled = [&] (const Node& node) { return node.inst.result >= 0 && fixed[node.inst.result]; };
-        const bool hasControlMath = std::any_of (nodes.begin(), nodes.end(), [&] (const Node& n) { return settled (n) && n.isVectorizableTranscendental; });
-        if (minUpdates == 1 && ! hasControlMath)
+        const bool hasControlMath = std::any_of (nodes.begin(), nodes.end(), [&] (const Node& n) { return settled (n) && isTranscendental (n.inst.op); });
+        if ((minUpdates == 1 || requirePacking) && ! hasControlMath)
             return false;
         if (std::count_if (nodes.begin(), nodes.end(), settled) < 8
             || std::none_of (nodes.begin(), nodes.end(), [&] (const Node& n) { return n.writesCarried && settled (n); }))
@@ -1360,12 +1587,13 @@ private:
 
         // Keep the settled copy, but let the moving path widen expensive control math.
         auto header = fn.blocks[1];
-        if (minUpdates > 1 && fn.vectorMathEnabled && hasControlMath
+        if (! requirePacking && minUpdates > 1 && fn.vectorMathEnabled && hasControlMath
             && (! fn.fastMath || std::any_of (nodes.begin(), nodes.end(), [&] (const Node& n) { return settled (n) && n.inst.op == YdspIrOp::expF; }))
             && partitionStages (true))
             rewrite (loop, header.insts.front().b, true);
 
         auto& entry = fn.blocks[0];
+        const auto entrySize = entry.insts.size();
         YdspIrBlock setup;
         YdspIrBlock hot;
         auto other = loop;
@@ -1416,14 +1644,29 @@ private:
             destination.insts.push_back (inst);
         }
 
+        YdspIrBlock finish;
+        const int offset = static_cast<int> (fn.blocks.size());
+        other.headerBlock = loop.headerBlock + offset;
+        other.exitBlock = loop.exitBlock + offset;
+        other.settledFallback = 1;
+        if (canPack)
+        {
+            packLinearFeedback (setup, hot, finish, other);
+            if (requirePacking && finish.insts.empty())
+            {
+                entry.insts.resize (entrySize);
+                fn.valueTypes.resize (numValues);
+                if (! fn.valueLanes.empty())
+                    fn.valueLanes.resize (numValues);
+                return false;
+            }
+        }
+
         const int one = emitConstI (setup.insts, 1);
         const int next = newValue (YdspValueType::int32Type);
         hot.insts.push_back ({ YdspIrOp::addI, next, other.induction, one });
         hot.insts.push_back ({ YdspIrOp::movI, other.induction, next });
         hot.term = YdspIrTerm::branch;
-        const int offset = static_cast<int> (fn.blocks.size());
-        other.headerBlock = loop.headerBlock + offset;
-        other.exitBlock = loop.exitBlock + offset;
         hot.termTarget = other.headerBlock;
         entry.term = YdspIrTerm::branchIf;
         entry.termCond = condition;
@@ -1450,10 +1693,9 @@ private:
             fn.blocks.push_back (std::move (prefix));
         }
         fn.blocks.push_back (std::move (hot));
-        fn.blocks.push_back ({}); // widening adds its totals here, which the original loop must not reach
+        fn.blocks.push_back (std::move (finish));
         fn.blocks.push_back (std::move (exit));
         other.id = static_cast<int> (fn.loops.size());
-        other.settledFallback = fn.blocks.front().termTarget2;
         fn.loops.push_back (other);
         return true;
     }

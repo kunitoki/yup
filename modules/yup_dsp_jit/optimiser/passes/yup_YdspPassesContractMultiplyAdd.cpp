@@ -96,6 +96,61 @@ std::vector<char> contractionRecurrencePaths (const YdspIrFunction& fn, const st
     return onPath;
 }
 
+// Expose a single affine update before distribution and contraction:
+// (x + p * state) - z becomes (x - z) + p * state, regardless of z's origin.
+void separateFeedbackProducts (YdspIrFunction& fn)
+{
+    using Op = YdspIrOp;
+    for (const auto& block : fn.blocks)
+        for (const auto& op : block.insts)
+            if (op.op == Op::floorF || op.op == Op::ceilF || op.op == Op::rintF || op.op == Op::ftoi)
+                return;
+
+    const YdspValueUseCounts counts (fn);
+    for (const auto& loop : fn.loops)
+    {
+        if (loop.unrolled || loop.bound.kind != YdspLoopBoundKind::blockSize || loop.exitBlock != loop.headerBlock + 2)
+            continue;
+        auto& ops = fn.blocks[loop.headerBlock + 1].insts;
+        std::vector<YdspIrInst*> def (fn.valueTypes.size());
+        const auto single = [&] (int id, Op op)
+        {
+            return counts.definedOnce (id) && counts.useCount (id) == 1 && def[id] != nullptr
+                && def[id]->op == op && ! def[id]->keepsOrder && ! def[id]->keepsSeparateRounding;
+        };
+        for (auto& op : ops)
+            if (counts.definedOnce (op.result))
+                def[op.result] = &op;
+
+        for (const auto& move : ops)
+        {
+            if (move.op != Op::movF || move.result < 0 || counts.definedOnce (move.result)
+                || fn.valueTypes[move.result] != YdspValueType::float32Type || fn.laneCountOf (move.result) != 1
+                || move.keepsOrder || move.keepsSeparateRounding || move.a < 0 || def[move.a] == nullptr)
+                continue;
+            auto& difference = *def[move.a];
+            if (difference.op != Op::subF || difference.keepsOrder || difference.keepsSeparateRounding
+                || ! single (difference.a, Op::addF) || difference.b == move.result || &difference >= &move)
+                continue;
+            auto& sum = *def[difference.a];
+            if (&sum >= &difference || std::any_of (&sum, &difference, [&] (const auto& op) { return op.result == difference.b; }))
+                continue;
+            for (int product : { sum.a, sum.b })
+            {
+                if (! single (product, Op::mulF) || def[product] >= &sum
+                    || (def[product]->a != move.result && def[product]->b != move.result))
+                    continue;
+                sum.op = Op::subF;
+                sum.a = product == sum.a ? sum.b : sum.a;
+                sum.b = difference.b;
+                difference.op = Op::addF;
+                difference.b = product;
+                break;
+            }
+        }
+    }
+}
+
 } // namespace
 
 //==============================================================================
@@ -300,33 +355,6 @@ void YdspOptimizer::contractMultiplyAdd (YdspIrFunction& fn)
                     insts[i].a = insts[chosen].result;
                     insts[i].b = feedback;
                     insts[i].c = inner.result;
-                    continue;
-                }
-            }
-
-            // In a DC blocker, form the input difference independently of the feedback.
-            if (fastMath && onRecurrencePath[i] && insts[i].op == YdspIrOp::addF
-                && i + 1 < insts.size() && counts.definedOnce (insts[i].result) && counts.useCount (insts[i].result) == 1)
-            {
-                auto& next = insts[i + 1];
-                const auto saves = [&] (int dst, int src)
-                {
-                    return std::any_of (insts.begin() + i + 2, insts.end(), [=] (const auto& op)
-                    { return op.op == YdspIrOp::movF && op.result == dst && op.a == src; });
-                };
-                if (next.op == YdspIrOp::subF && next.a == insts[i].result && next.b != next.a
-                    && isFusableFloat32 (next.result) && ! next.keepsSeparateRounding
-                    && ! feedsFloor[next.result] && saves (next.b, addend)
-                    && (saves (factorA, next.result) || saves (factorB, next.result)))
-                {
-                    insts[i].op = YdspIrOp::subF;
-                    insts[i].a = addend;
-                    insts[i].b = next.b;
-                    next.op = YdspIrOp::fmaF;
-                    next.isContraction = true;
-                    next.a = factorA;
-                    next.b = factorB;
-                    next.c = insts[i].result;
                     continue;
                 }
             }
@@ -601,14 +629,14 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
             auto& sum = insts[i];
             auto& second = insts[i - 1];
             auto& first = insts[i - 2];
-            if (sum.op != YdspIrOp::addF || sum.keepsSeparateRounding || ! onRecurrencePath[i]
+            if (sum.op != YdspIrOp::addF || ! onRecurrencePath[i]
                 || first.op != YdspIrOp::fmsubF || second.op != YdspIrOp::fmsubF
+                || ! isReorderable (first) || ! isReorderable (second) || ! isReorderable (sum)
                 || second.c != first.result || sum.b != second.result
                 || (second.a != sum.a && second.b != sum.a)
                 || ! counts.definedOnce (first.result) || counts.useCount (first.result) != 1
                 || ! counts.definedOnce (second.result) || counts.useCount (second.result) != 1
-                || entryDepth[sum.a] == 0 || fn.laneCountOf (sum.result) != 1
-                || fn.valueTypes[sum.result] != YdspValueType::float32Type)
+                || entryDepth[sum.a] == 0)
                 continue;
 
             std::swap (second.c, sum.a);
@@ -735,24 +763,67 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
         auto& block = fn.blocks[loop.headerBlock + 1];
         auto& insts = block.insts;
         if (block.term != YdspIrTerm::branch || block.termTarget != loop.headerBlock
-            || preheader.term != YdspIrTerm::fallthrough || insts.size() != 11
-            || insts[0].op != Op::loadInput || insts[1].op != Op::mulF
-            || insts[6].op != Op::storeOutput || insts[9].op != Op::addI || insts[10].op != Op::movI)
+            || preheader.term != YdspIrTerm::fallthrough)
             continue;
-        auto& x = insts[2];
-        auto& y = insts[3];
-        auto& v = insts[4];
-        auto& w = insts[5];
-        if (x.op != Op::fmsubF || x.c != insts[1].result || y.op != Op::fmsubF || y.b != y.c
-            || v.op != Op::addF || v.keepsSeparateRounding || w.keepsSeparateRounding
-            || fn.valueTypes[v.result] != YdspValueType::float32Type || fn.laneCountOf (v.result) != 1
-            || ! counts.definedOnce (x.a) || ! counts.definedOnce (y.a)
-            || counts.useCount (x.result) != 1 || counts.useCount (y.result) != 1
-            || std::any_of (insts.begin(), insts.end(), [&] (const auto& op) { return op.result == x.a || op.result == y.a; })
-            || v.a != x.result || v.b != y.result || w.op != Op::addF || w.a != x.b || w.b != v.result
-            || x.b == y.b || insts[6].b != v.result
-            || insts[7].op != Op::movF || insts[7].result != x.b || insts[7].a != w.result
-            || insts[8].op != Op::movF || insts[8].result != y.b || insts[8].a != v.result)
+
+        // Follow the two back edges, not the input and output expressions.
+        const auto producer = [&] (int id, Op op) -> YdspIrInst*
+        {
+            if (! counts.definedOnce (id))
+                return nullptr;
+            for (auto& inst : insts)
+                if (inst.result == id && inst.op == op && isReorderable (inst))
+                    return &inst;
+            return nullptr;
+        };
+        const auto writesBack = [&] (int state, const YdspIrInst& update)
+        {
+            int reads = 0, writes = 0;
+            for (const auto& inst : insts)
+            {
+                reads += (isValueIdOperand (inst.op, 0) && inst.a == state) + (inst.b == state) + (inst.c == state);
+                if (inst.result == state && (++writes > 1 || inst.op != Op::movF || inst.keepsOrder || inst.keepsSeparateRounding
+                                             || inst.a != update.result || &inst <= &update))
+                    return false;
+            }
+            return reads == 2 && writes == 1;
+        };
+        YdspIrInst* x = nullptr;
+        YdspIrInst* y = nullptr;
+        YdspIrInst* v = nullptr;
+        YdspIrInst* w = nullptr;
+        int stiffness = -1, damping = -1, position = -1, velocity = -1;
+        for (const auto& move : insts)
+        {
+            if (move.op != Op::movF)
+                continue;
+            w = producer (move.a, Op::addF);
+            if (w == nullptr || (w->a != move.result && w->b != move.result))
+                continue;
+            v = producer (w->a == move.result ? w->b : w->a, Op::addF);
+            if (v == nullptr || v >= w)
+                continue;
+            x = producer (v->a, Op::fmsubF);
+            y = producer (v->b, Op::fmsubF);
+            if (x == nullptr || y == nullptr)
+                continue;
+            if (y->a == move.result || y->b == move.result)
+                std::swap (x, y);
+            if (x >= y || y >= v || (x->a != move.result && x->b != move.result)
+                || (y->a != y->c && y->b != y->c) || y->c == move.result
+                || counts.useCount (x->result) != 1 || counts.useCount (y->result) != 1
+                || ! writesBack (move.result, *w) || ! writesBack (y->c, *v))
+                continue;
+            stiffness = x->a == move.result ? x->b : x->a;
+            damping = y->a == y->c ? y->b : y->a;
+            if (! counts.definedOnce (stiffness) || ! counts.definedOnce (damping)
+                || std::any_of (insts.begin(), insts.end(), [&] (const auto& op) { return op.result == stiffness || op.result == damping; }))
+                continue;
+            position = move.result;
+            velocity = y->c;
+            break;
+        }
+        if (position < 0)
             continue;
 
         auto& setup = preheader.insts;
@@ -777,22 +848,22 @@ void YdspOptimizer::rebalanceMultiplyAddChains (YdspIrFunction& fn)
         {
             return test (Op::andB, test (Op::geF, value, minimum), test (Op::leF, value, one));
         };
-        setup.push_back ({ Op::addF, total, x.a, y.a });
+        setup.push_back ({ Op::addF, total, stiffness, damping });
         setup.push_back ({ Op::subF, coeff, one, total });
-        setup.push_back ({ Op::subF, prev, x.b, y.b });
+        setup.push_back ({ Op::subF, prev, position, velocity });
         const int magnitude = fresh(), limit = fresh();
         setup.push_back ({ Op::absF, magnitude, prev });
         setup.push_back ({ Op::constF, limit, -1, -1, -1, -1, std::numeric_limits<float>::max() });
-        const int stable = test (Op::andB, bounded (x.a), bounded (y.a));
+        const int stable = test (Op::andB, bounded (stiffness), bounded (damping));
         preheader.term = YdspIrTerm::branchIf;
         preheader.termCond = test (Op::andB, stable, test (Op::leF, magnitude, limit));
         preheader.termTarget = loop.headerBlock;
         preheader.termTarget2 = loop.settledFallback;
-        x.b = prev;
-        v = { Op::fmaF, v.result, coeff, y.b, x.result };
-        v.isContraction = true;
-        y = { Op::addF, prev, prev, y.b };
-        w.a = prev;
+        (x->a == position ? x->a : x->b) = prev;
+        *v = { Op::fmaF, v->result, coeff, velocity, x->result };
+        v->isContraction = true;
+        *y = { Op::addF, prev, prev, velocity };
+        (w->a == position ? w->a : w->b) = prev;
     }
 }
 

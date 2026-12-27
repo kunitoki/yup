@@ -40,6 +40,10 @@ namespace yup
     `for i in 0..blockSize` over streams), both unit-stride, same-index
     read-then-write loops, usually with one accumulating reduction.
 
+    Under fast math a four-lane sample loop can also carry a one-sample
+    delay, a constant-coefficient wrapping integer update or an affine
+    float update. The last lane supplies scalar state for the remainder.
+
     Deliberate restrictions, each of which keeps a whole class of risk out:
 
     - **Only a straight-line loop body.** Single-entry block chains left by

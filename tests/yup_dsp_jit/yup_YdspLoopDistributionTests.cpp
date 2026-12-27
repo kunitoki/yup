@@ -306,6 +306,14 @@ TEST (YdspLoopDistributionTests, SettledCoefficientKeepsConditionalPhaseWrapRunn
         for (const auto& loop : fn.loops)
             EXPECT_EQ (term, fn.blocks[loop.headerBlock + 1].term);
 
+        const auto scalarMath = loopDistBuildIr (source, diagnostics, false, false);
+        ASSERT_NE (nullptr, scalarMath) << diagnostics.toString();
+        const auto& scalarKernel = *scalarMath->kernels.front();
+        const auto* settled = loopDistSettledLoop (scalarKernel);
+        ASSERT_NE (nullptr, settled);
+        const auto& setup = scalarKernel.blocks[settled->headerBlock - 1].insts;
+        EXPECT_TRUE (std::any_of (setup.begin(), setup.end(), [] (const auto& op) { return op.op == YdspIrOp::tanF; }));
+
         YdspCompiler compiler;
         YdspCompileOptions options;
         options.fastMath = false;
@@ -327,6 +335,282 @@ TEST (YdspLoopDistributionTests, SettledCoefficientKeepsConditionalPhaseWrapRunn
             EXPECT_EQ (0, std::memcmp (reference.data(), actual.data(), frames * sizeof (float)));
         }
     }
+}
+
+TEST (YdspLoopDistributionTests, OppositeMixGainsCanMultiplyEitherSideOfASignal)
+{
+    const auto source = R"YDSP(
+        processor P {
+            input stream a, b, c, d;
+            output stream left, right;
+            process {
+                let shared = 0.25 * a + b * 0.125;
+                left = shared + c * 0.75 + 0.5 * d;
+                right = shared + (-0.75) * c + d * (-0.5);
+            }
+        }
+        graph G {
+            input stream a, b, c, d;
+            output stream l, r;
+            node p = P;
+            connection { a -> p.a; b -> p.b; c -> p.c; d -> p.d; p.left -> l; p.right -> r; }
+        }
+    )YDSP";
+    for (bool fastMath : { false, true })
+    {
+        YdspDiagnostics diagnostics;
+        const auto ir = loopDistBuildIr (source, diagnostics, true, fastMath);
+        ASSERT_NE (nullptr, ir) << diagnostics.toString();
+        const auto& fn = *ir->kernels.front();
+        EXPECT_EQ (4, loopDistCountWidenedOp (fn, YdspIrOp::mulF));
+        EXPECT_EQ (fastMath ? 1 : 2, loopDistCountWidenedOp (fn, YdspIrOp::subF));
+    }
+}
+
+TEST (YdspLoopDistributionTests, SettledLinearFeedbackKeepsPhaseAndStateWhenControlsMove)
+{
+    const auto source = loopDistPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            input parameter float gain = 0.0;
+            state int phase;
+            state float previous, error, a, b, c, d;
+            process {
+                let next = phase + 3;
+                phase = next & 15;
+                let angle = float (phase) * 0.0625;
+                let wave = next > 15 ? angle * (1.0 - gain) + 1.0 : angle;
+                let signal = in + wave;
+                error = 0.25 * ((previous - gain) + error);
+                previous = gain;
+                let k = tan (0.01 * pow (10.0, 1.0 + gain + error));
+                let u = signal - d * k - c * k - b * k;
+                let da = k * (u - a);
+                let db = k * (0.5 * (a + da) - b);
+                let dc = k * (0.5 * (b + db) - c);
+                let dd = k * (0.5 * (c + dc) - d);
+                out = d + dd;
+                a = a + da * 2.0;
+                b = b + db * 2.0;
+                c = c + dc * 2.0;
+                d = d + dd * 2.0;
+            }
+        }
+    )YDSP");
+    YdspDiagnostics diagnostics;
+    const auto ir = loopDistBuildIr (source, diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& kernel = *ir->kernels.front();
+    const auto* settled = loopDistSettledLoop (kernel);
+    ASSERT_NE (nullptr, settled);
+    const auto& setup = kernel.blocks[settled->headerBlock - 1];
+    EXPECT_EQ (YdspIrTerm::branchIf, setup.term);
+    EXPECT_EQ (settled->settledFallback, setup.termTarget2);
+    EXPECT_GT (loopDistCountWidenedOp (kernel, YdspIrOp::vinterleaveF), 0);
+
+    const auto nonlinear = loopDistBuildIr (source.replace ("d * k", "d * d"), diagnostics);
+    ASSERT_NE (nullptr, nonlinear) << diagnostics.toString();
+    EXPECT_EQ (0, loopDistCountWidenedOp (*nonlinear->kernels.front(), YdspIrOp::vinterleaveF));
+
+    const auto straight = source.replace ("next > 15 ? angle * (1.0 - gain) + 1.0 : angle", "angle");
+    for (const auto& variant : { source, straight })
+    {
+        const auto reordered = loopDistBuildIr (variant.replace ("a, b, c, d;", "c, a, d, b;"), diagnostics);
+        ASSERT_NE (nullptr, reordered) << diagnostics.toString();
+        EXPECT_GT (loopDistCountWidenedOp (*reordered->kernels.front(), YdspIrOp::vinterleaveF), 0);
+    }
+
+    YdspCompiler compiler;
+    YdspCompileOptions options;
+    auto optimized = loopDistCompileGraph (source, compiler, options);
+    options.optimizationTier = YdspOptimizationTier::baseline;
+    auto baseline = loopDistCompileGraph (source, compiler, options);
+    ASSERT_NE (nullptr, optimized);
+    ASSERT_NE (nullptr, baseline);
+    ASSERT_TRUE (optimized->prepare (48000.0, 257).wasOk());
+    ASSERT_TRUE (baseline->prepare (48000.0, 257).wasOk());
+    const auto input = loopDistMakeSignal (257);
+    std::vector<float> actual (257), reference (257);
+    for (const auto [gain, frames] : { std::pair { 0.0f, 257 }, { 0.125f, 1 }, { 0.125f, 129 }, { 0.125f, 31 }, { 0.75f, 129 }, { 0.75f, 17 }, { 0.0f, 17 } })
+    {
+        optimized->setParameter ("p.gain", gain);
+        baseline->setParameter ("p.gain", gain);
+        loopDistRunBlock (*optimized, input.data(), actual.data(), frames);
+        loopDistRunBlock (*baseline, input.data(), reference.data(), frames);
+        for (int i = 0; i < frames; ++i)
+            EXPECT_NEAR (reference[i], actual[i], 0.00001f) << i;
+    }
+}
+
+TEST (YdspLoopDistributionTests, SettledFeedbackPacksDenseStateUpdatesWithoutAnIntegratorChain)
+{
+    const auto source = loopDistPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            input parameter float gain = 0.0;
+            state float previous, error, a, b, c, d;
+            process {
+                error = 0.25 * ((previous - gain) + error);
+                previous = gain;
+                let k = tan (0.1 + 0.25 * (gain + error));
+                let p = k * a + 0.2 * b - 0.1 * c + 0.05 * d + in;
+                let q = 0.1 * a + k * b + 0.3 * c - 0.2 * d;
+                let r = 0.4 * a - 0.1 * b + k * c + 0.125 * d;
+                let s = 0.2 * a + 0.1 * b - 0.25 * c + k * d;
+                out = p + q - r + s;
+                a = p; b = q; c = r; d = s;
+            }
+        }
+    )YDSP");
+    YdspDiagnostics diagnostics;
+    const auto ir = loopDistBuildIr (source, diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    EXPECT_GT (loopDistCountWidenedOp (*ir->kernels.front(), YdspIrOp::vinterleaveF), 0);
+
+    YdspCompiler compiler;
+    auto graph = loopDistCompileGraph (source, compiler);
+    YdspCompileOptions options;
+    options.optimizationTier = YdspOptimizationTier::baseline;
+    auto baseline = loopDistCompileGraph (source, compiler, options);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_NE (nullptr, baseline);
+    ASSERT_TRUE (graph->prepare (48000.0, 129).wasOk());
+    ASSERT_TRUE (baseline->prepare (48000.0, 129).wasOk());
+    const auto input = loopDistMakeSignal (129);
+    std::vector<float> actual (129), reference (129);
+    for (const int frames : { 129, 1, 17 })
+    {
+        loopDistRunBlock (*graph, input.data(), actual.data(), frames);
+        loopDistRunBlock (*baseline, input.data(), reference.data(), frames);
+        for (int i = 0; i < frames; ++i)
+            EXPECT_NEAR (reference[i], actual[i], 1.0e-6f) << i;
+    }
+}
+
+TEST (YdspLoopDistributionTests, AffineRecurrencesComposeWithIndependentWorkAcrossTails)
+{
+    for (const auto* inputStage : { "let x = in * in; y = x - prev + pole * y; prev = x;",
+                                    "let x = in * in; y = y * pole + x - prev; prev = x;",
+                                    "y = in * in + pole * y - 0.125;",
+                                    "seed = int32 (int64 (seed) * 1103515245 + 12345); y = pole * y + float (seed) * 0.0000000001;",
+                                    "y = pole * y + max (-0.5, min (0.5, in * in + in));" })
+    {
+        SCOPED_TRACE (inputStage);
+        const auto patch = loopDistPatch (R"YDSP(
+            processor P {
+                input stream in;
+                output stream out;
+                input parameter float pole = 0.8;
+                state float y, prev;
+                state int seed;
+                process {
+                    INPUT_STAGE
+                    out = 0.25 * y + 0.125 * in;
+                }
+            }
+        )YDSP").replace ("INPUT_STAGE", inputStage);
+        YdspDiagnostics diagnostics;
+        const auto ir = loopDistBuildIr (patch, diagnostics);
+        ASSERT_NE (nullptr, ir) << diagnostics.toString();
+        EXPECT_GT (loopDistCountWidenedOp (*ir->kernels.front(), YdspIrOp::vslideF), 0);
+        const auto strict = loopDistBuildIr (patch, diagnostics, true, false);
+        ASSERT_NE (nullptr, strict);
+        EXPECT_EQ (loopDistCountWidenedOp (*strict->kernels.front(), YdspIrOp::vslideF), 0);
+
+        YdspCompiler compiler;
+        YdspCompileOptions options;
+        auto optimized = loopDistCompileGraph (patch, compiler, options);
+        options.optimizationTier = YdspOptimizationTier::baseline;
+        auto baseline = loopDistCompileGraph (patch, compiler, options);
+        ASSERT_NE (nullptr, optimized);
+        ASSERT_NE (nullptr, baseline);
+        ASSERT_TRUE (optimized->prepare (48000.0, 257).wasOk());
+        ASSERT_TRUE (baseline->prepare (48000.0, 257).wasOk());
+        const auto input = loopDistMakeSignal (257);
+
+        // Compare overlap from identical state: the shifted output feeds back as input.
+        auto shifted = input;
+        auto expected = input;
+        loopDistRunBlock (*baseline, expected.data(), expected.data() + 1, 256);
+        loopDistRunBlock (*optimized, shifted.data(), shifted.data() + 1, 256);
+        for (int i = 1; i <= 256; ++i)
+            EXPECT_NEAR (expected[i], shifted[i], 0.00001f) << i;
+
+        std::vector<float> actual (257), reference (257);
+        for (const auto [pole, frames] : { std::pair { 0.8f, 1 }, { -0.5f, 4 }, { 0.9f, 257 }, { 1.0f, 8 }, { 0.0f, 3 }, { 0.75f, 31 }, { 0.995f, 256 } })
+        {
+            optimized->setParameter ("p.pole", pole);
+            baseline->setParameter ("p.pole", pole);
+            loopDistRunBlock (*optimized, input.data(), actual.data(), frames);
+            loopDistRunBlock (*baseline, input.data(), reference.data(), frames);
+            for (int i = 0; i < frames; ++i)
+                EXPECT_NEAR (reference[i], actual[i], 0.00001f) << i;
+        }
+    }
+}
+
+TEST (YdspLoopDistributionTests, IndependentDelayAndWrappingCounterDoNotNeedAFilter)
+{
+    for (const auto* stage : { "let x = in * in; out = 0.25 * (x + prev) - in; prev = x;",
+                               "seed = int32 (7 + int64 (seed) * 1664525); out = in + float (seed) * 0.0000000001;" })
+    {
+        SCOPED_TRACE (stage);
+        const auto patch = loopDistPatch (R"YDSP(
+            processor P {
+                input stream in;
+                output stream out;
+                state float prev;
+                state int seed;
+                process { STAGE }
+            }
+        )YDSP").replace ("STAGE", stage);
+        YdspDiagnostics diagnostics;
+        const auto ir = loopDistBuildIr (patch, diagnostics);
+        ASSERT_NE (nullptr, ir) << diagnostics.toString();
+        EXPECT_GT (loopDistCountWidenedOp (*ir->kernels.front(), YdspIrOp::loadInput), 0);
+        YdspCompiler compiler;
+        auto graph = loopDistCompileGraph (patch, compiler);
+        YdspCompileOptions options;
+        options.optimizationTier = YdspOptimizationTier::baseline;
+        auto baseline = loopDistCompileGraph (patch, compiler, options);
+        ASSERT_NE (nullptr, graph);
+        ASSERT_NE (nullptr, baseline);
+        ASSERT_TRUE (graph->prepare (48000.0, 65).wasOk());
+        ASSERT_TRUE (baseline->prepare (48000.0, 65).wasOk());
+        const auto input = loopDistMakeSignal (65);
+        std::vector<float> actual (65), reference (65);
+        for (int frames : { 5, 64, 3, 65 })
+        {
+            loopDistRunBlock (*graph, input.data(), actual.data(), frames);
+            loopDistRunBlock (*baseline, input.data(), reference.data(), frames);
+            for (int i = 0; i < frames; ++i)
+                EXPECT_NEAR (reference[i], actual[i], 1e-6f);
+        }
+    }
+}
+
+TEST (YdspLoopDistributionTests, SaturatingIntegerUpdatesCannotSkipSteps)
+{
+    const auto patch = loopDistPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state int seed;
+            state float y;
+            process {
+                seed = seed * 1103515245 + 12345;
+                y = float (seed) * 0.0000000001 + y * 0.8;
+                out = y;
+            }
+        }
+    )YDSP");
+    YdspDiagnostics diagnostics;
+    const auto ir = loopDistBuildIr (patch, diagnostics);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    EXPECT_EQ (0, loopDistCountWidenedOp (*ir->kernels.front(), YdspIrOp::vslideF));
+    EXPECT_EQ (0, loopDistCountWidenedOp (*ir->kernels.front(), YdspIrOp::mulI));
 }
 
 TEST (YdspLoopDistributionTests, SingleControlStaysVectorizedWhileItMoves)
@@ -386,8 +670,9 @@ TEST (YdspLoopDistributionTests, MovingGainCanWidenWithoutLosingTheSettledLoop)
             EXPECT_GT (loopDistCountWidenedOp (fn, YdspIrOp::powF), 0);
         EXPECT_GT (loopDistCountWidenedOp (fn, YdspIrOp::loadInput), 0);
         EXPECT_GT (loopDistCountWidenedOp (fn, YdspIrOp::minF), 0);
-        ASSERT_FALSE (fn.loops.empty());
-        EXPECT_GE (fn.loops.back().settledFallback, 0);
+        const auto* settled = loopDistSettledLoop (fn);
+        ASSERT_NE (nullptr, settled);
+        EXPECT_EQ (fn.blocks.front().termTarget2, settled->settledFallback);
 
         const auto wide = loopDistBuildIr (source, diagnostics, true, fastMath, true, false, 8);
         ASSERT_NE (nullptr, wide) << diagnostics.toString();
@@ -1186,15 +1471,18 @@ TEST (YdspLoopDistributionTests, SettledIntegratorPreservesPhaseAcrossCoefficien
     for (const bool packedFma : { false, true })
     {
         YdspDiagnostics diagnostics;
-        const auto ir = loopDistBuildIr (patch, diagnostics, true, true, packedFma);
-        ASSERT_NE (nullptr, ir) << diagnostics.toString();
-        const auto* settled = loopDistSettledLoop (*ir->kernels.front());
-        ASSERT_NE (nullptr, settled);
+        for (const auto& source : { patch, patch.replace ("0.75 * in", "in * in + 0.25 * in").replace ("out = next;", "out = next * 0.5;") })
+        {
+            const auto ir = loopDistBuildIr (source, diagnostics, true, true, packedFma);
+            ASSERT_NE (nullptr, ir) << diagnostics.toString();
+            const auto* settled = loopDistSettledLoop (*ir->kernels.front());
+            ASSERT_NE (nullptr, settled);
 
-        // Poles that the settled loop does not take go back to the loop that smooths.
-        const auto& setup = ir->kernels.front()->blocks[static_cast<size_t> (settled->headerBlock) - 1];
-        EXPECT_EQ (YdspIrTerm::branchIf, setup.term);
-        EXPECT_EQ (settled->settledFallback, setup.termTarget2);
+            // Poles that the settled loop does not take go back to the loop that smooths.
+            const auto& setup = ir->kernels.front()->blocks[static_cast<size_t> (settled->headerBlock) - 1];
+            EXPECT_EQ (YdspIrTerm::branchIf, setup.term);
+            EXPECT_EQ (settled->settledFallback, setup.termTarget2);
+        }
     }
     YdspCompiler compiler;
     auto graph = loopDistCompileGraph (patch, compiler);
@@ -1224,6 +1512,7 @@ TEST (YdspLoopDistributionTests, AllpassBatchesKeepIndependentHeadsAcrossUnevenB
 {
     constexpr int stages = 17;
     String source = "processor P { input stream in; output stream out;\n";
+    String reversed = source;
     String body = "process { float x = in; float r = 0.0; float u = 0.0;\n";
     std::vector<std::vector<float>> lines;
     for (int i = 0; i < stages; ++i)
@@ -1232,18 +1521,29 @@ TEST (YdspLoopDistributionTests, AllpassBatchesKeepIndependentHeadsAcrossUnevenB
         const String line = "b" + String (i);
         const String length (17 + i);
         source << "state float " << line << "[" << length << "]; state int " << index << ";\n";
+        const int j = stages - 1 - i;
+        reversed << "state int i" << (i + 5) % stages << "; state float b" << j << "[" << 17 + j << "];\n";
         body << "r = " << line << "[" << index << "]; u = x - 0.625 * r; " << line << "[" << index << "] = u;\n"
              << index << " += 1; if (" << index << " >= " << length << ") { " << index << " = 0; } x = r + 0.625 * u;\n";
         lines.emplace_back (17 + i, 0.0f);
     }
     const auto patch = loopDistPatch (source + body + "out = x; } }");
+    const auto mixed = loopDistPatch (reversed + body + "out = x; } }")
+                           .replace ("r + 0.625 * u", "r - 0.25 * u")
+                           .replace ("b4[i4] = u;", "b4[i4] = u + 0.125 * x;");
     YdspDiagnostics diagnostics;
-    for (const bool fastMath : { false, true })
-    {
-        const auto ir = loopDistBuildIr (patch, diagnostics, true, fastMath);
-        ASSERT_NE (nullptr, ir) << diagnostics.toString();
-        EXPECT_GT (ir->kernels.front()->loops.size(), 1u);
-    }
+    for (const auto& variant : { patch, mixed })
+        for (const bool fastMath : { false, true })
+        {
+            const auto ir = loopDistBuildIr (variant, diagnostics, true, fastMath);
+            ASSERT_NE (nullptr, ir) << diagnostics.toString();
+            EXPECT_GT (ir->kernels.front()->loops.size(), 1u);
+            EXPECT_GT (loopDistCountWidenedOp (*ir->kernels.front(), YdspIrOp::loadStateArrayF), 0);
+        }
+
+    const auto bypass = loopDistBuildIr (mixed.replace ("b4[i4] = u + 0.125 * x;", "b4[i4] = u + in;"), diagnostics);
+    ASSERT_NE (nullptr, bypass) << diagnostics.toString();
+    EXPECT_EQ (0, loopDistCountWidenedOp (*bypass->kernels.front(), YdspIrOp::loadStateArrayF));
 
     YdspCompiler compiler;
     auto graph = loopDistCompileGraph (patch, compiler);
@@ -1251,9 +1551,9 @@ TEST (YdspLoopDistributionTests, AllpassBatchesKeepIndependentHeadsAcrossUnevenB
     ASSERT_TRUE (graph->prepare (48000.0, 257).wasOk());
     YdspCompileOptions options;
     options.fastMath = false;
-    auto strict = loopDistCompileGraph (patch, compiler, options);
+    auto strict = loopDistCompileGraph (mixed, compiler, options);
     options.optimizationTier = YdspOptimizationTier::baseline;
-    auto baseline = loopDistCompileGraph (patch, compiler, options);
+    auto baseline = loopDistCompileGraph (mixed, compiler, options);
     ASSERT_NE (nullptr, strict);
     ASSERT_NE (nullptr, baseline);
     ASSERT_TRUE (strict->prepare (48000.0, 257).wasOk());
@@ -1261,7 +1561,7 @@ TEST (YdspLoopDistributionTests, AllpassBatchesKeepIndependentHeadsAcrossUnevenB
     const auto input = loopDistMakeSignal (257);
     std::vector<float> output (257), actual (257), reference (257);
     size_t frame = 0;
-    for (int frames : { 1, 17, 257, 63, 129 })
+    for (int frames : { 1, 3, 4, 5, 17, 257, 63, 129 })
     {
         loopDistRunBlock (*strict, input.data(), actual.data(), frames);
         loopDistRunBlock (*baseline, input.data(), reference.data(), frames);
@@ -1877,7 +2177,7 @@ TEST (YdspLoopDistributionTests, DistributedCompressorGivesTheSameSamplesAtEvery
         EXPECT_EQ (expected, render (blockSize)) << "block size " << blockSize;
 }
 
-TEST (YdspLoopDistributionTests, DistributesArithmeticHeavyStatelessStageWithoutVectorMath)
+TEST (YdspLoopDistributionTests, WidensArithmeticHeavyStageWithoutVectorMath)
 {
     const auto source = loopDistPatch (R"YDSP(
         processor P {
@@ -1896,17 +2196,19 @@ TEST (YdspLoopDistributionTests, DistributesArithmeticHeavyStatelessStageWithout
     )YDSP");
 
     YdspDiagnostics diagnostics;
-    auto ir = loopDistBuildIr (source, diagnostics, false, true);
-
-    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
-    ASSERT_NE (nullptr, ir);
-    ASSERT_FALSE (ir->kernels.empty());
-
-    const auto& fn = *ir->kernels[0];
-
-    EXPECT_TRUE (fn.vectorized);
-    EXPECT_GE (fn.float32ArrayElements, 64);
-    EXPECT_GT (loopDistCountWidenedOp (fn, YdspIrOp::clampF), 0);
+    for (const bool fastMath : { false, true })
+    {
+        const auto ir = loopDistBuildIr (source, diagnostics, false, fastMath);
+        ASSERT_NE (nullptr, ir) << diagnostics.toString();
+        ASSERT_FALSE (ir->kernels.empty());
+        const auto& fn = *ir->kernels.front();
+        EXPECT_GT (loopDistCountWidenedOp (fn, YdspIrOp::clampF), 0);
+        EXPECT_EQ (fastMath, loopDistCountWidenedOp (fn, YdspIrOp::vslideF) > 0);
+        if (fastMath)
+            EXPECT_EQ (0, fn.float32ArrayElements);
+        else
+            EXPECT_GE (fn.float32ArrayElements, 64);
+    }
 
     for (const int blockSize : { 1, 7, 63, 64, 65, 129, 512 })
     {

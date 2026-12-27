@@ -6010,6 +6010,103 @@ TEST (YdspOptimizerTests, RangeProofCoversMaskedPositionsAndLoopVariablesInABloc
     }
 }
 
+TEST (YdspOptimizerTests, BoundsRoundedDifferencesAndMaskedStateBeforeIntegerAddition)
+{
+    for (const auto* mask : { "255", "int (in)" })
+    {
+        YdspDiagnostics diagnostics;
+        auto ir = buildIr (String (R"YDSP(
+            processor P {
+                input stream in;
+                output stream out;
+                state int cursor, mask;
+                process {
+                    let x = in * 0.125;
+                    let y = (x - rint (x)) * 1024.0;
+                    let base = floor (y);
+                    let fraction = int ((y - base) * 256.0);
+                    cursor = (cursor + int (base) + fraction) & mask;
+                    mask = MASK;
+                    out = float (cursor);
+                }
+            }
+            graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+        )YDSP").replace ("MASK", mask),
+                           diagnostics);
+        ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+        ASSERT_NE (nullptr, ir);
+        EXPECT_EQ (String (mask) == "255" ? 0 : 2, countSaturatingArithmetic (processKernelOf (*ir))) << mask;
+    }
+}
+
+TEST (YdspOptimizerTests, MaskedStateWithConditionalResetRequiresBothArmsToBeBounded)
+{
+    for (const auto* reset : { "0", "int (in)" })
+    {
+        YdspDiagnostics diagnostics;
+        auto ir = buildIr (String (R"YDSP(
+            processor P {
+                input stream in;
+                output stream out;
+                state int cursor;
+                process {
+                    cursor = select (in > 0.0, (cursor + 3) & 31, RESET);
+                    out = float (cursor);
+                }
+            }
+            graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+        )YDSP").replace ("RESET", reset),
+                           diagnostics);
+        ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+        ASSERT_NE (nullptr, ir);
+        EXPECT_EQ (String (reset) == "0" ? 0 : 1, countSaturatingArithmetic (processKernelOf (*ir))) << reset;
+    }
+}
+
+TEST (YdspOptimizerTests, RoundingADifferentValueDoesNotBoundTheDifference)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            process {
+                float x = in;
+                let previous = floor (x);
+                x = -in;
+                out = float (int (x - previous) + 1);
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP", diagnostics);
+    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    ASSERT_NE (nullptr, ir);
+    EXPECT_EQ (1, countSaturatingArithmetic (processKernelOf (*ir)));
+}
+
+TEST (YdspOptimizerTests, RoundedResidualsKeepTighterOperandBoundsInEitherOrder)
+{
+    YdspDiagnostics diagnostics;
+    auto ir = buildIr (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float table[5];
+            process {
+                let x = clamp (in, 0.0, 0.25);
+                let y = in * 0.5;
+                let a = table[int ((x - floor (x)) * 16.0)];
+                let b = table[int ((ceil (y) - y) * 2.0) + 2];
+                out = a + b;
+            }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP", diagnostics);
+    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    ASSERT_NE (nullptr, ir);
+    EXPECT_EQ (0, countInst (processKernelOf (*ir), YdspIrOp::ltUI));
+}
+
 TEST (YdspOptimizerTests, WideIntermediateOfA32BitCongruentialStepDoesNotSaturate)
 {
     YdspDiagnostics diagnostics;

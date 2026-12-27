@@ -335,11 +335,19 @@ A few consequences are worth knowing when you write a patch:
   when both cells start at zero and always receive the same sample. In
   strict mode, an output mix and a state update can reuse the same value
   from a SIMD lane without changing the order of the mix.
-- **Long allpass cascades.** In both modes, a mono chain of independent delay
-  lines can run in batches that keep the write heads in registers. The batches
-  reuse the output buffer, so they need no extra scratch space. Strict mode
-  keeps the separate rounding of each multiply and add. When a write would
-  replace a later input sample, all stages finish that frame before advancing.
+- **Long delay cascades.** In both modes, a mono chain of independent rings
+  can run in batches that reuse the output buffer. Each stage needs its own
+  cursor and passes one signal to the next. The gains and equations can
+  differ, and declaration order does not matter. Four-lane targets can process
+  consecutive samples together up to the first wrap. Strict mode preserves
+  separate rounding. If a write would replace a later input sample, all
+  stages finish that frame before advancing.
+- **Feedback across samples.** In fast mode the compiler can group four
+  samples of `y = drive + p * y` when `p` is fixed for the block and there
+  is enough work to offset the extra arithmetic. The drive can include a
+  one-sample delay or a wrapping integer sequence. Saturating updates are
+  not interchangeable with wrapping ones. Nearly undamped or growing feedback
+  and short tails use the original sample order.
 - **Filter cascades.** A loop over the stages of an equalizer, such as
   `for k in 0..10 { ... x = y; }`, can run four stages at once, each on an
   earlier sample than the stage before it. Strict mode produces the same bits
@@ -363,7 +371,8 @@ A few consequences are worth knowing when you write a patch:
 - **Symmetric output mixes.** In fast mode, vectorized outputs with constant
   gains can share their common terms and add or subtract the terms whose
   gains have opposite signs. Strict mode can reuse a product by subtracting
-  it instead of adding its opposite, without reordering the sum.
+  it instead of adding its opposite, without reordering the sum. Both
+  `gain * input` and `input * gain` are recognized.
 - **Zero gains.** In either mode a product with a constant zero factor, such
   as an unused entry of a gain matrix, is left out of a sum. The result is
   equal while the other factor is finite, though a zero can have the other
@@ -380,8 +389,11 @@ A few consequences are worth knowing when you write a patch:
   chains of expensive math calls can process up to four moving controls in
   32-sample chunks without increasing the scratch budget. Short tails and
   overlapping buffers that would overwrite unread samples use the scalar loop.
-  In strict mode an oscillator's conditional phase wrap can keep running
-  every sample while independent, settled filter coefficients are reused.
+  Independent coefficients can be reused even without a vector math library.
+  An oscillator's conditional phase wrap still runs every sample. In fast
+  mode, a linear filter with four coupled states and one driving signal can
+  update the states together once the controls settle. If the stability
+  check fails, processing stays on the original loop.
 - **Math calls.** Strict four-lane sine and cosine of the same angle
   can share range reduction even for large angles. The scheduler can pair
   separated calls when the angle is unchanged and moving the second result
@@ -436,8 +448,13 @@ A few consequences are worth knowing when you write a patch:
   keeps its check. The same reasoning removes the overflow checks of integer
   arithmetic, so it pays to let the compiler see the range of a position: write
   it as `i = i + 1; if (i >= n) { i = 0; }` or as `i = (i + 1) & mask`, and
-  `i - k` and `(i - k) & mask` are then plain instructions. A `for` variable
-  with constant bounds has a known range too. On ARM64, constant shifts in
+  `i - k` and `(i - k) & mask` are then plain instructions. The mask can be
+  a state variable if every write keeps it in range, including resets and
+  event handlers. For fixed-point increments, bind the input once with `let`:
+  the compiler knows that `x - floor (x)` and `x - rint (x)` have magnitude
+  at most one for finite `x`. It can then prove that adding the scaled integer
+  increment to a masked counter cannot overflow. A `for` variable with
+  constant bounds has a known range too. On ARM64, constant shifts in
   fixed-point phase counters can use immediate instructions. When saturation
   is still needed, the JIT folds the sign shift into the overflow limit calculation.
 - **Generated C11.** Four consecutive single-use gain broadcasts can share

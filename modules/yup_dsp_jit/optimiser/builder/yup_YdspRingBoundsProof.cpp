@@ -38,6 +38,8 @@ class YdspRingBoundsProof
         int64_t iUpper = std::numeric_limits<int64_t>::max();
         double fLower = -std::numeric_limits<double>::infinity();
         double fUpper = std::numeric_limits<double>::infinity();
+        const YdspStmt* binding = nullptr;
+        const YdspStmt* roundedFrom = nullptr;
     };
     using Environment = std::unordered_map<String, Range>;
 
@@ -225,19 +227,6 @@ class YdspRingBoundsProof
         return 0;
     }
 
-    /** The mask of `value & mask` (either way round), or -1. */
-    static int64_t maskOf (const YdspExpr* expr)
-    {
-        if (expr == nullptr || expr->kind != YdspExprKind::binary || expr->op != YdspOperator::bitAnd || expr->children.size() != 2)
-            return -1;
-
-        for (const auto& side : expr->children)
-            if (const auto mask = literal (side.get()); mask.integer && mask.iLower >= 0)
-                return mask.iLower;
-
-        return -1;
-    }
-
     /** The limit of `if (name >= limit) { name = 0; }`, or -1. */
     static int64_t wrapLimitOf (const YdspStmt& wrap, const String& name)
     {
@@ -257,13 +246,12 @@ class YdspRingBoundsProof
     /** Walks every write to a state and widens `bound` so that [0, bound) holds
         them all. Returns false for a write no rule covers.
 
-        Recognized writes are a literal, a masked value (`s = expr & mask`),
-        a wrapIndex or clampIndex result, and an increment that the
-        very next statement wraps (`s = s + 1; if (s >= n) { s = 0; }`). Between
+        Besides expressions with a known range, recognize an increment that
+        the very next statement wraps (`s = s + 1; if (s >= n) { s = 0; }`). Between
         those two statements the state is one past the range, which is why they
         have to be neighbors: nothing else can then observe it.
     */
-    static bool boundWrites (const std::vector<YdspStmtPtr>& list, const String& name, int64_t& bound)
+    bool boundWrites (const std::vector<YdspStmtPtr>& list, const String& name, int64& bound)
     {
         for (size_t i = 0; i < list.size(); ++i)
         {
@@ -279,7 +267,7 @@ class YdspRingBoundsProof
         return true;
     }
 
-    static bool boundWrites (const YdspStmt& stmt, const YdspStmt* next, const String& name, int64_t& bound, bool& wrappedByNext)
+    bool boundWrites (const YdspStmt& stmt, const YdspStmt* next, const String& name, int64& bound, bool& wrappedByNext)
     {
         if (std::find (stmt.tupleNames.begin(), stmt.tupleNames.end(), name) != stmt.tupleNames.end())
             return false;
@@ -288,26 +276,24 @@ class YdspRingBoundsProof
 
         if (stmt.kind == YdspStmtKind::assign && named (stmt.target.get(), name))
         {
-            const auto value = literal (stmt.value.get());
-            const auto mask = maskOf (stmt.value.get());
-            const auto limit = next != nullptr ? wrapLimitOf (*next, name) : -1;
-
             const bool increments = stmt.value != nullptr && stmt.value->kind == YdspExprKind::binary
                                  && stmt.value->op == YdspOperator::add && stmt.value->children.size() == 2
                                  && named (stmt.value->children[0].get(), name) && constant (stmt.value->children[1].get(), 1);
+            if (increments && next != nullptr)
+            {
+                if (const auto limit = wrapLimitOf (*next, name); limit > 0)
+                {
+                    bound = std::max<int64> (bound, limit);
+                    wrappedByNext = true;
+                    return true;
+                }
+            }
 
-            if (value.integer && value.iLower >= 0 && value.iUpper < std::numeric_limits<int64_t>::max())
-                bound = std::max (bound, value.iUpper + 1);
-            else if (mask >= 0 && mask < std::numeric_limits<int64_t>::max())
-                bound = std::max (bound, mask + 1);
-            else if (const auto length = indexLength (stmt.value.get()); length > 0)
-                bound = std::max (bound, length);
-            else if (increments && limit > 0)
-                bound = std::max (bound, limit);
-            else
+            const auto value = stmt.value != nullptr ? evaluate (*stmt.value, stateRanges) : Range {};
+            if (! value.integer || value.iLower < 0 || value.iUpper == std::numeric_limits<int64>::max())
                 return false;
 
-            wrappedByNext = increments && limit > 0 && mask < 0 && ! (value.integer && value.iLower >= 0);
+            bound = std::max<int64> (bound, value.iUpper + 1);
             return true;
         }
 
@@ -506,6 +492,12 @@ class YdspRingBoundsProof
                 const double bLo = floatLower (args[1]);
                 const double bHi = floatUpper (args[1]);
 
+                // Allow directed rounding for rint, but keep narrower interval
+                // bounds. Non-finite inputs give NaN, converted to zero.
+                const bool residual = expr.op == YdspOperator::sub
+                                   && ((args[0].binding != nullptr && args[0].binding == args[1].roundedFrom)
+                                       || (args[1].binding != nullptr && args[1].binding == args[0].roundedFrom));
+
                 if (std::isfinite (aLo) && std::isfinite (aHi) && std::isfinite (bLo) && std::isfinite (bHi))
                 {
                     const auto widen = [isWide] (double lo, double hi) -> Range
@@ -520,6 +512,8 @@ class YdspRingBoundsProof
 
                     if (expr.op == YdspOperator::add)
                         return widen (aLo + bLo, aHi + bHi);
+                    if (residual)
+                        return widen (std::max (-1.0, aLo - bHi), std::min (1.0, aHi - bLo));
                     if (expr.op == YdspOperator::sub)
                         return widen (aLo - bHi, aHi - bLo);
                     if (expr.op == YdspOperator::mul)
@@ -534,7 +528,7 @@ class YdspRingBoundsProof
                     }
                 }
 
-                return anyFloat (isWide);
+                return residual ? floatRange (-1.0, 1.0, isWide) : anyFloat (isWide);
             }
         }
         if (const auto length = indexLength (&expr); length > 0)
@@ -604,14 +598,16 @@ class YdspRingBoundsProof
                 const double lo = floatLower (args[0]);
                 const double hi = floatUpper (args[0]);
 
+                auto rounded = floatRange (std::floor (lo), std::ceil (hi), isWide);
                 if (expr.text == "floor")
-                    return floatRange (std::floor (lo), std::floor (hi), isWide);
-                if (expr.text == "ceil")
-                    return floatRange (std::ceil (lo), std::ceil (hi), isWide);
-                if (expr.text == "round")
-                    return floatRange (std::round (lo), std::round (hi), isWide);
-
-                return floatRange (std::floor (lo), std::ceil (hi), isWide);
+                    rounded.fUpper = std::floor (hi);
+                else if (expr.text == "ceil")
+                    rounded.fLower = std::ceil (lo);
+                else if (expr.text == "round")
+                    rounded = floatRange (std::round (lo), std::round (hi), isWide);
+                if (! args[0].integer && expr.functionIndex < 0)
+                    rounded.roundedFrom = args[0].binding;
+                return rounded;
             }
             if (expr.text == "abs")
             {
@@ -966,6 +962,8 @@ class YdspRingBoundsProof
                 else
                 {
                     value.adaptable = false;
+                    if (stmt.isLet)
+                        value.binding = &stmt;
                 }
                 env[stmt.name] = value;
             }
@@ -1107,19 +1105,12 @@ public:
             }
         }
 
-        for (const auto* state : processor.states)
+        // Discover invariants without recording any proofs at the write sites:
+        // only the subsequent walk knows the locals and the actual control flow.
+        const auto proveState = [&] (const YdspStateDecl* state)
         {
-            if (state->arraySize != 0 || ! state->structName.isEmpty())
-                continue;
-
-            if (state->type != YdspPrimitiveType::int32Type && state->type != YdspPrimitiveType::int64Type)
-            {
-                stateRanges[state->name] = rangeForType (state->type);
-                continue;
-            }
-
             const bool isWide = state->type == YdspPrimitiveType::int64Type;
-            int64_t bound = 0;
+            int64 bound = 0;
             bool valid = state->annotations.empty() && boundWrites (decl.process->body, state->name, bound);
 
             if (decl.init != nullptr)
@@ -1134,10 +1125,31 @@ public:
                 valid &= value.integer && value.iLower >= 0 && value.iUpper < bound;
             }
 
-            // Without a tighter one, the type is the invariant: the state is
-            // at least known to be an integer.
-            stateRanges[state->name] = valid && bound > 0 ? intRange (0, bound - 1, isWide) : (isWide ? anyInt64() : anyInt32());
+            if (valid && bound > 0)
+                stateRanges[state->name] = intRange (0, bound - 1, isWide);
+        };
+
+        std::vector<const YdspStateDecl*> integers;
+        for (const auto* state : processor.states)
+        {
+            if (state->arraySize != 0 || ! state->structName.isEmpty())
+                continue;
+
+            const auto range = rangeForType (state->type);
+            stateRanges[state->name] = range;
+            if (range.integer)
+                integers.push_back (state);
         }
+
+        // A mask may be declared after its users. Retry unresolved states once.
+        recordsProofs = false;
+        for (const auto* state : integers)
+            proveState (state);
+        for (const auto* state : integers)
+            if (stateRanges.at (state->name).iLower < 0)
+                proveState (state);
+
+        recordsProofs = true;
         auto env = stateRanges;
         statements (decl.process->body, env);
     }

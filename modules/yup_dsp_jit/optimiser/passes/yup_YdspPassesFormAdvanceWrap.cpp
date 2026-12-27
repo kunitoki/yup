@@ -172,10 +172,12 @@ void YdspOptimizer::formAdvanceWrap (YdspIrFunction& fn)
 
 void YdspOptimizer::splitAllpassCascade (YdspIrFunction& fn)
 {
-    constexpr size_t ringsPerLoop = 8;
+    using Op = YdspIrOp;
+    using Type = YdspValueType;
+    constexpr size_t scalarBatch = 8;
     const auto count = fn.stateArrays.size();
     if (! fn.isSampleMode || fn.isInit || fn.isEventHandler || fn.vectorized
-        || count < 2 * ringsPerLoop || count != static_cast<size_t> (fn.int32Scalars)
+        || count < 2 * scalarBatch || count != static_cast<size_t> (fn.int32Scalars)
         || fn.numInputs != 1 || fn.numOutputs != 1 || fn.outputTypes.empty() || fn.blocks.size() != 4 || fn.loops.size() != 1)
         return;
 
@@ -184,81 +186,133 @@ void YdspOptimizer::splitAllpassCascade (YdspIrFunction& fn)
     const auto& header = fn.blocks[1];
     const auto& body = fn.blocks[2].insts;
     const auto& exit = fn.blocks[3].insts;
-    const size_t stride = contractionEnabled ? 5 : 7;
     if (loop.unrolled || loop.headerBlock != 1 || loop.exitBlock != 3 || loop.bound.kind != YdspLoopBoundKind::blockSize
         || fn.blocks[0].term != YdspIrTerm::fallthrough || fn.blocks[3].term != YdspIrTerm::fallthrough
         || header.insts.size() != 1 || header.insts.front().op != YdspIrOp::ltI || header.insts.front().a != loop.induction
         || header.term != YdspIrTerm::branchIf || header.termTarget != 2 || header.termTarget2 != 3
         || fn.blocks[2].term != YdspIrTerm::branch || fn.blocks[2].termTarget != 1
         || entry.size() <= count || entry.back().op != YdspIrOp::movI || entry.back().result != loop.induction
-        || exit.size() != count || body.size() != stride * count + 3 || body.front().op != YdspIrOp::loadInput
+        || exit.size() != count || body.size() < 3 || body.front().op != YdspIrOp::loadInput
         || body.front().a != loop.induction || fn.valueTypes[body.front().result] != YdspValueType::float32Type
         || body.back().op != YdspIrOp::addI || body.back().a != loop.induction || body.back().result != loop.induction)
         return;
 
     const auto firstLoad = entry.size() - count - 1;
     const YdspValueUseCounts uses (fn);
-    std::unordered_set<int> invariants;
-    for (size_t i = 0; i < firstLoad; ++i)
-        if (uses.definedOnce (entry[i].result))
-            invariants.insert (entry[i].result);
-    int signal = body.front().result;
+    const auto literal = [&] (int id, int value)
+    {
+        return uses.definedOnce (id) && std::any_of (entry.begin(), entry.end(), [=] (const auto& op)
+        { return op.op == Op::constI && op.result == id && op.ivalue == value; });
+    };
+    if (! literal (entry.back().a, 0) || ! literal (body.back().b, 1) || ! uses.definedOnce (body.front().result))
+        return;
+
+    // The builder loads and saves cursors in declaration order, not signal order.
+    std::map<int, int> lengths;
+    std::map<int, size_t> cursors;
     for (size_t i = 0; i < count; ++i)
     {
         const auto& array = fn.stateArrays[i];
         const auto& load = entry[firstLoad + i];
-        const auto start = stride * i;
-        const auto& read = body[start + 1];
-        const auto& update = body[start + (contractionEnabled ? 2 : 3)];
-        const auto& write = body[start + (contractionEnabled ? 3 : 4)];
-        const auto& advance = body[start + (contractionEnabled ? 4 : 5)];
-        const auto& mix = body[start + stride];
-        const int index = load.result;
+        if (array.type != Type::float32Type || ! lengths.emplace (array.base, array.length).second
+            || load.op != Op::loadStateI || load.a != static_cast<int> (i) || uses.useCount (load.result) != 4 || fn.valueTypes[load.result] != Type::int32Type
+            || exit[i].op != Op::storeStateI || exit[i].a != load.result || exit[i].memIndex != load.a
+            || ! cursors.emplace (load.result, i).second)
+            return;
+    }
 
-        // Only the signal may cross a boundary. Each private cursor is read
-        // by its own load, store, advance and final write-back.
-        if (! invariants.contains (body[start + 2].a)
-            || array.type != YdspValueType::float32Type || load.op != YdspIrOp::loadStateI || load.a != static_cast<int> (i)
-            || exit[i].op != YdspIrOp::storeStateI || exit[i].a != index || exit[i].memIndex != load.a || uses.useCount (index) != 4
-            || read.op != YdspIrOp::loadStateArrayF || read.a != index || read.memIndex != array.base
-            || write.op != YdspIrOp::storeStateArrayF || write.a != index || write.memIndex != array.base || write.b != update.result
-            || advance.op != YdspIrOp::advanceWrapI || advance.a != index || advance.result != index || advance.ivalue != array.length
-            || ! uses.definedOnce (read.result) || ! uses.definedOnce (update.result) || ! uses.definedOnce (mix.result)
-            || uses.useCount (read.result) != 2 || uses.useCount (update.result) != 2 || uses.useCount (signal) != 1)
+    std::vector<int> owner (fn.valueTypes.size(), -1);
+    for (size_t i = 0; i < firstLoad; ++i)
+        if (entry[i].result >= 0 && uses.definedOnce (entry[i].result) && fn.valueTypes[entry[i].result] == Type::float32Type)
+            owner[entry[i].result] = 0;
+
+    // Only one float may leave each ring. Its producer can precede the
+    // store or cursor update, so find it from uses across the boundary.
+    std::vector<size_t> lastUse (fn.valueTypes.size());
+    for (size_t i = 0; i < body.size(); ++i)
+        for (int v : { body[i].a, body[i].b, body[i].c })
+            if (v >= 0 && static_cast<size_t> (v) < lastUse.size())
+                lastUse[v] = i;
+    struct Ring
+    {
+        size_t begin, end, cursor;
+        int input, output, length;
+    };
+    std::vector<Ring> rings;
+    size_t at = 1;
+    bool needsFma = false;
+    for (size_t i = 0; i < count; ++i)
+    {
+        size_t pos = at;
+        if (pos >= body.size() - 2)
+            return;
+        const auto& read = body[pos++];
+        const int index = read.a;
+        const auto length = lengths.find (read.memIndex);
+        const auto cursor = cursors.find (index);
+        if (read.op != Op::loadStateArrayF || ! uses.definedOnce (read.result) || length == lengths.end() || cursor == cursors.end())
             return;
 
-        if (contractionEnabled)
+        const int stage = static_cast<int> (i + 1);
+        const int input = rings.empty() ? body.front().result : rings.back().output;
+        owner[read.result] = stage;
+        const auto available = [&] (int v) { return v >= 0 && (v == input || owner[v] == 0 || owner[v] == stage); };
+        bool stored = false, advanced = false;
+        for (; pos < body.size() - 2 && body[pos].op != Op::loadStateArrayF; ++pos)
         {
-            if (update.op != YdspIrOp::fmsubF || update.b != read.result || update.c != signal
-                || mix.op != YdspIrOp::fmaF || mix.a != update.a || mix.b != update.result || mix.c != read.result)
-                return;
+            const auto& op = body[pos];
+            if (op.op == Op::storeStateArrayF && ! stored && op.a == index && op.memIndex == read.memIndex && available (op.b))
+                stored = true;
+            else if (op.op == Op::advanceWrapI && stored && ! advanced && op.a == index && op.result == index && op.ivalue == length->second)
+                advanced = true;
+            else
+            {
+                const bool fused = op.op == Op::fmaF || op.op == Op::fmsubF;
+                if ((! fused && op.op != Op::addF && op.op != Op::subF && op.op != Op::mulF)
+                    || ! available (op.a) || ! available (op.b) || (fused && ! available (op.c))
+                    || ! uses.definedOnce (op.result) || fn.valueTypes[op.result] != Type::float32Type)
+                    return;
+                needsFma |= fused;
+                owner[op.result] = stage;
+            }
         }
-        else
+        int signal = -1;
+        for (size_t j = at; j < pos; ++j)
         {
-            const auto& feedback = body[start + 2];
-            const auto& feedforward = body[start + 6];
-            if (feedback.op != YdspIrOp::mulF || feedback.b != read.result
-                || update.op != YdspIrOp::subF || update.a != signal || update.b != feedback.result
-                || feedforward.op != YdspIrOp::mulF || feedforward.a != feedback.a || feedforward.b != update.result
-                || mix.op != YdspIrOp::addF || mix.a != read.result || mix.b != feedforward.result
-                || ! uses.definedOnce (feedback.result) || uses.useCount (feedback.result) != 1
-                || ! uses.definedOnce (feedforward.result) || uses.useCount (feedforward.result) != 1)
+            const int v = body[j].result;
+            if (v < 0 || owner[v] != stage || lastUse[v] < pos)
+                continue;
+            if (signal >= 0)
                 return;
+            signal = v;
         }
-
-        signal = mix.result;
+        if (! advanced || signal < 0)
+            return;
+        rings.push_back ({ at, pos, cursor->second, input, signal, length->second });
+        cursors.erase (cursor);
+        lengths.erase (length);
+        at = pos;
     }
 
     const auto& output = body[body.size() - 2];
-    if (output.op != YdspIrOp::storeOutput || output.a != loop.induction || output.b != signal
-        || uses.useCount (signal) != 1 || fn.outputTypes.front() != YdspValueType::float32Type)
+    if (at != body.size() - 2 || output.op != Op::storeOutput || output.a != loop.induction
+        || output.b != rings.back().output || fn.outputTypes.front() != Type::float32Type)
         return;
 
-    const auto newId = [&] (YdspValueType type)
+    const bool widen = vectorizationEnabled && vectorWidth == 4 && (! needsFma || fn.packedFmaAvailable)
+                    && std::all_of (fn.stateArrays.begin(), fn.stateArrays.end(), [] (const auto& array) { return array.length >= 16; });
+    const size_t ringsPerLoop = widen ? 4 : scalarBatch;
+    if (widen)
+    {
+        fn.vectorized = true;
+        fn.vectorWidth = 4;
+        fn.valueLanes.resize (fn.valueTypes.size(), 1);
+    }
+    const auto newId = [&] (YdspValueType type, int lanes = 1)
     {
         fn.valueTypes.push_back (type);
         if (! fn.valueLanes.empty())
-            fn.valueLanes.push_back (1);
+            fn.valueLanes.push_back (lanes);
         return static_cast<int> (fn.valueTypes.size() - 1);
     };
 
@@ -266,8 +320,6 @@ void YdspOptimizer::splitAllpassCascade (YdspIrFunction& fn)
     blocks.front().insts.assign (entry.begin(), entry.begin() + firstLoad);
     // A forward-shifted output feeds later input samples. Run all stages for
     // one frame at a time in that case, without cloning the cascade.
-    using Op = YdspIrOp;
-    using Type = YdspValueType;
     const auto frames = header.insts.front().b;
     const auto emit = [&] (Op op, Type type, int a = -1, int b = -1, int slot = -1, int literal = 0)
     {
@@ -284,6 +336,8 @@ void YdspOptimizer::splitAllpassCascade (YdspIrFunction& fn)
     const auto within = emit (Op::ltUI, Type::boolType, distance, bytes);
     const auto shifted = emit (Op::neI, Type::boolType, inputAddress, outputAddress);
     const auto overlap = emit (Op::andB, Type::boolType, within, shifted);
+    const int step = widen ? emit (Op::constI, Type::int32Type, -1, -1, -1, 4) : -1;
+    std::map<int, int> packed;
     const auto pos = emit (Op::movI, Type::int32Type, entry.back().a);
     const auto next = newId (Type::int32Type);
     const auto limit = newId (Type::int32Type);
@@ -295,39 +349,104 @@ void YdspOptimizer::splitAllpassCascade (YdspIrFunction& fn)
     for (size_t start = 0; start < count; start += ringsPerLoop)
     {
         const auto end = std::min (count, start + ringsPerLoop);
-        auto stage = loop;
-        stage.id = static_cast<int> (fn.loops.size());
-        stage.headerBlock = static_cast<int> (blocks.size());
-        stage.exitBlock = stage.headerBlock + 2;
-        stage.induction = newId (YdspValueType::int32Type);
-        fn.loops.push_back (stage);
-
+        const int index = newId (Type::int32Type);
+        const int first = static_cast<int> (blocks.size());
         auto& pre = blocks.back();
-        pre.insts.insert (pre.insts.end(), entry.begin() + firstLoad + start, entry.begin() + firstLoad + end);
-        pre.insts.push_back ({ YdspIrOp::movI, stage.induction, pos });
-        pre.term = YdspIrTerm::branch;
-        pre.termTarget = stage.headerBlock;
+        for (size_t i = start; i < end; ++i)
+            pre.insts.push_back (entry[firstLoad + rings[i].cursor]);
+        pre.insts.push_back ({ Op::movI, index, pos });
+        const auto beginLoop = [&] (int bound, int size = 2)
+        {
+            auto stage = loop;
+            stage.id = static_cast<int> (fn.loops.size());
+            stage.headerBlock = static_cast<int> (blocks.size());
+            stage.exitBlock = stage.headerBlock + size;
+            stage.induction = index;
+            fn.loops.push_back (stage);
+            auto& head = blocks.emplace_back (header);
+            head.termTarget = stage.headerBlock + 1;
+            head.termTarget2 = stage.exitBlock;
+            head.termCond = newId (Type::boolType);
+            head.insts.front() = { Op::ltI, head.termCond, index, bound };
+            auto& hot = blocks.emplace_back();
+            hot.term = YdspIrTerm::branch;
+            hot.termTarget = stage.headerBlock;
+        };
 
-        auto& head = blocks.emplace_back (header);
-        head.termTarget = stage.headerBlock + 1;
-        head.termTarget2 = stage.exitBlock;
-        head.termCond = newId (YdspValueType::boolType);
-        head.insts.front().result = head.termCond;
-        head.insts.front().a = stage.induction;
-        head.insts.front().b = limit;
+        std::vector<YdspIrInst> scalar;
+        scalar.push_back ({ start == 0 ? Op::loadInput : Op::loadOutput, newId (Type::float32Type), index, -1, -1, 0 });
+        for (size_t i = rings[start].begin; i < rings[end - 1].end; ++i)
+        {
+            auto op = body[i];
+            for (auto* operand : { &op.a, &op.b, &op.c })
+                if (*operand == rings[start].input)
+                    *operand = scalar.front().result;
+            scalar.push_back (op);
+        }
+        scalar.push_back ({ Op::storeOutput, -1, index, rings[end - 1].output, -1, 0 });
 
-        auto& hot = blocks.emplace_back();
-        hot.term = YdspIrTerm::branch;
-        hot.termTarget = stage.headerBlock;
-        hot.insts.push_back ({ start == 0 ? YdspIrOp::loadInput : YdspIrOp::loadOutput, newId (YdspValueType::float32Type), stage.induction, -1, -1, 0 });
-        hot.insts.insert (hot.insts.end(), body.begin() + stride * start + 1, body.begin() + stride * end + 1);
-        if (contractionEnabled)
-            hot.insts[2].c = hot.insts.front().result;
-        else
-            hot.insts[3].a = hot.insts.front().result;
-        hot.insts.push_back ({ YdspIrOp::storeOutput, -1, stage.induction, hot.insts.back().result, -1, 0 });
-        hot.insts.push_back ({ YdspIrOp::addI, stage.induction, stage.induction, body.back().b });
-        blocks.emplace_back().insts.assign (exit.begin() + start, exit.begin() + end);
+        int stop = limit;
+        if (widen)
+        {
+            // Stop at the first wrap. Leave the wrapping sample to the scalar
+            // loop, so no vector access or cursor update can cross a ring end.
+            beginLoop (limit, 7);
+            blocks.back().term = YdspIrTerm::fallthrough;
+            blocks.back().termTarget = -1;
+            const auto calc = [&] (Op op, int a, int b)
+            {
+                const int result = newId (Type::int32Type);
+                blocks.back().insts.push_back ({ op, result, a, b });
+                return result;
+            };
+            int run = calc (Op::subI, limit, index);
+            for (size_t i = start; i < end; ++i)
+            {
+                const int length = emit (Op::constI, Type::int32Type, -1, -1, -1, rings[i].length);
+                run = calc (Op::minI, run, calc (Op::subI, length, entry[firstLoad + rings[i].cursor].result));
+            }
+            stop = calc (Op::addI, index, run);
+            beginLoop (calc (Op::subI, stop, step));
+            auto& wide = blocks.back().insts;
+            const auto vectorOf = [&] (int value)
+            {
+                if (value < 0 || fn.valueTypes[value] != Type::float32Type)
+                    return value;
+                if (! packed.contains (value))
+                {
+                    packed[value] = newId (Type::float32Type, 4);
+                    blocks.front().insts.push_back ({ Op::vsplat, packed[value], value });
+                }
+                return packed.at (value);
+            };
+            for (auto op : scalar)
+            {
+                if (op.op == Op::advanceWrapI)
+                    op = { Op::addI, op.result, op.a, step };
+                else
+                {
+                    op.a = vectorOf (op.a);
+                    op.b = vectorOf (op.b);
+                    op.c = vectorOf (op.c);
+                    if (op.result >= 0)
+                        op.result = packed[op.result] = newId (Type::float32Type, 4);
+                }
+                wide.push_back (op);
+            }
+            wide.push_back ({ Op::addI, index, index, step });
+        }
+        beginLoop (stop);
+        scalar.push_back ({ Op::addI, index, index, body.back().b });
+        blocks.back().insts = std::move (scalar);
+        if (widen)
+        {
+            auto& resume = blocks.emplace_back();
+            resume.term = YdspIrTerm::branch;
+            resume.termTarget = first;
+        }
+        auto& finish = blocks.emplace_back();
+        for (size_t i = start; i < end; ++i)
+            finish.insts.push_back (exit[rings[i].cursor]);
     }
 
     blocks.back().insts.push_back ({ Op::movI, pos, limit });

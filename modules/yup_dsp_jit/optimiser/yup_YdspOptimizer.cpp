@@ -1023,6 +1023,10 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
 
     runScalarPasses (fn);
 
+    if (fastMath && (vectorizationEnabled || contractionEnabled || ! targetHasFusedMultiplyAdd)
+        && fn.isSampleMode && ! fn.isEventHandler && ! fn.isInit)
+        YDSP_PASS (separateFeedbackProducts (fn));
+
     // Repeated reads are gone and the sample loop is still one loop.
     fn.readsOverwrittenInputs = fn.isSampleMode && readsInputAfterOutput (fn);
 
@@ -1048,7 +1052,9 @@ void YdspOptimizer::runPasses (YdspIrFunction& fn)
                 YDSP_PASS (detail::mergeStraightLineBlocks (fn));
             }
 
-        if (YDSP_PASS (distributeSampleLoop (fn)))
+        const bool widenTogether = fastMath && fn.isSampleMode && fn.loops.size() == 1 && vectorWidth == 4
+                                && LoopWidener (fn, fn.loops.front(), vectorWidth).canWidenRecurrence();
+        if (! widenTogether && YDSP_PASS (distributeSampleLoop (fn)))
             YDSP_PASS (deadCodeElimination (fn));
         if (fn.directFloatState)
             YDSP_PASS (specializeControlArrays (fn));

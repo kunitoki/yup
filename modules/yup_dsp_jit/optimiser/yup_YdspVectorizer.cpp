@@ -160,6 +160,12 @@ private:
     };
 
 public:
+    // Avoid splitting a recurrence that can run as one SIMD loop without scratch.
+    bool canWidenRecurrence()
+    {
+        return analyze() && hasRecurrence();
+    }
+
     // Fusion probes eligibility without rewriting either loop.
     bool analyze()
     {
@@ -240,11 +246,14 @@ public:
         if (! checkInductionUses())
             return fail (YdspVectorizationReason::inductionUsedAsValue);
 
-        if (! findReductions())
+        if (! findReductions() && ! findRecurrences())
             return fail (YdspVectorizationReason::unrecognizedAccumulation);
 
         if (! classifyBody())
             return false; // rejectionReason was set by the failing case
+
+        if (hasRecurrence() && ! recurrencesPayOff())
+            return fail (YdspVectorizationReason::notVectorizable);
 
         if (! keepsArrayAccessOrder())
             return fail (YdspVectorizationReason::indirectAccess);
@@ -937,6 +946,9 @@ private:
         {
             const auto& move = insts[j];
 
+            if (move.op == YdspIrOp::movI && move.result >= 0 && move.result != loop.induction && defsElsewhere[move.result])
+                return false;
+
             if (move.op != YdspIrOp::movF || move.result < 0)
                 continue;
 
@@ -998,12 +1010,130 @@ private:
         return true;
     }
 
+    struct AffineUpdate
+    {
+        int state = -1, product = -1, sum = -1;
+        int scale = -1, addend = -1;
+    };
+
+    struct Delay
+    {
+        int state = -1, signal = -1;
+    };
+
+    bool hasRecurrence() const noexcept
+    {
+        return scan.state >= 0 || counter.state >= 0 || delay.state >= 0;
+    }
+
+    bool carries (int v) const noexcept
+    {
+        return v >= 0 && (v == scan.state || v == delay.state || v == counter.state);
+    }
+
+    // Match the back edges, not the expression consuming their results.
+    bool findRecurrences()
+    {
+        using Op = YdspIrOp;
+
+        if (! fn.fastMath || ! fn.isSampleMode || lanes != 4 || ! reductions.empty()
+            || loop.bound.kind != YdspLoopBoundKind::blockSize || start != 0)
+            return false;
+
+        const auto& entry = fn.blocks[preheader];
+        if (entry.term != YdspIrTerm::fallthrough && ! (entry.term == YdspIrTerm::branch && entry.termTarget == header))
+            return false;
+
+        const auto& ops = fn.blocks[body].insts;
+        std::vector<int> def (numValues, -1), firstUse (numValues, -1);
+        for (int i = 0; i < static_cast<int> (ops.size()); ++i)
+        {
+            const auto& op = ops[i];
+            if (op.keepsOrder || op.keepsSeparateRounding || isStateArrayAccess (op.op)
+                || op.op == Op::floorF || op.op == Op::ceilF || op.op == Op::rintF || op.op == Op::ftoi)
+                return false;
+            if (op.result >= 0)
+                def[op.result] = i;
+            forEachValueOperand (op, [&] (int v)
+            {
+                if (firstUse[v] < 0)
+                    firstUse[v] = i;
+            });
+        }
+        for (const auto& op : ops)
+        {
+            const int v = op.result;
+            if (v < 0 || v == loop.induction || ! defsElsewhere[v])
+                continue;
+            if ((op.op != Op::movF && op.op != Op::movI)
+                || defsInBody[v] != 1 || usesInBody[v] != 1 || firstUse[v] < 0 || firstUse[v] >= def[v]
+                || fn.laneCountOf (v) != 1 || definedInHeader[v]
+                || op.a < 0 || defsElsewhere[op.a] || def[op.a] < 0 || def[op.a] >= def[v])
+                return false;
+
+            const bool floating = op.op == Op::movF && fn.valueTypes[v] == YdspValueType::float32Type;
+            if (floating && def[op.a] < firstUse[v] && delay.state < 0)
+            {
+                delay = { v, op.a };
+                continue;
+            }
+
+            const auto& mul = ops[firstUse[v]];
+            const auto& add = ops[def[op.a]];
+            if (mul.op != (floating ? Op::mulF : Op::mulI) || add.op != (floating ? Op::addF : Op::addI)
+                || mul.result < 0 || usesInBody[mul.result] != 1 || firstUse[v] >= def[op.a]
+                || (add.a != mul.result && add.b != mul.result))
+                return false;
+            const int scale = mul.a == v ? mul.b : mul.a;
+            const int addend = add.a == mul.result ? add.b : add.a;
+            if (scale < 0 || addend < 0 || fn.valueTypes[scale] != fn.valueTypes[v] || fn.valueTypes[addend] != fn.valueTypes[v])
+                return false;
+            if (floating)
+            {
+                if (scan.state >= 0 || ! isLoopInvariant (scale) || def[addend] < 0
+                    || defsElsewhere[addend] || def[addend] >= def[op.a])
+                    return false;
+                scan = { v, mul.result, op.a, scale, addend };
+            }
+            else
+            {
+                // Only wrapping arithmetic obeys the jump-ahead identity.
+                if (op.op != Op::movI || fn.valueTypes[v] != YdspValueType::int32Type || counter.state >= 0
+                    || mul.saturatingIntegerArithmetic || add.saturatingIntegerArithmetic
+                    || ! readConstantInt (scale, counterMultiplier) || ! readConstantInt (addend, counterIncrement))
+                    return false;
+                counter = { v, mul.result, op.a, scale, addend };
+            }
+        }
+        return hasRecurrence();
+    }
+
+    bool recurrencesPayOff() const
+    {
+        if ((scan.state >= 0 && ! isVector[scan.addend]) || (delay.state >= 0 && ! isVector[delay.signal]))
+            return false;
+
+        // Extra operations per group over straight widening: slides, partial
+        // sums and history updates, including the last lane for the tail.
+        const int overhead = (scan.state >= 0 ? 12 : 0) + (delay.state >= 0 ? 3 : 0) + (counter.state >= 0 ? 4 : 0);
+        int saved = 0;
+        const auto& ops = fn.blocks[body].insts;
+        for (size_t i = 0; i < ops.size(); ++i)
+            if (widened[i] && ops[i].result >= 0 && ! carries (ops[i].result) && ! isStreamAccess (ops[i].op))
+                saved += lanes - 1;
+        return saved > overhead;
+    }
+
     bool classifyBody()
     {
         const auto& insts = fn.blocks[static_cast<size_t> (body)].insts;
 
         isVector.assign (static_cast<size_t> (numValues), false);
         widened.assign (insts.size(), false);
+
+        for (int v : { scan.state, delay.state, counter.state })
+            if (v >= 0)
+                isVector[v] = true;
 
         for (size_t j = 0; j < insts.size(); ++j)
         {
@@ -1372,7 +1502,7 @@ private:
             if (defsInBody[result] != 1)
                 return false;
 
-            if (inst.result == loop.induction || isReductionAccumulator (inst.result))
+            if (inst.result == loop.induction || isReductionAccumulator (inst.result) || carries (inst.result))
                 continue;
 
             if (defsElsewhere[result] != 0 || usesElsewhere[result] != 0)
@@ -1521,11 +1651,24 @@ private:
         std::map<int, std::pair<int, int>> interleavedLoads;
         std::map<int, int> pendingStores;
         int packedBase = -1, packedNext = -1;
+        int history = -1;
+        if (delay.state >= 0)
+        {
+            history = newValue (YdspValueType::float32Type, lanes);
+            preheaderInsts.push_back ({ YdspIrOp::vsplat, history, delay.state });
+        }
 
         const auto splatOf = [&] (int scalar)
         {
             if (scalar < 0 || scalar >= numValues)
                 return scalar;
+
+            if (scalar == delay.state)
+            {
+                const int previous = newValue (YdspValueType::float32Type, lanes);
+                newBody.push_back ({ YdspIrOp::vslideF, previous, history, delay.signal });
+                return previous;
+            }
 
             if (isVector[static_cast<size_t> (scalar)])
                 return scalar;
@@ -1548,6 +1691,41 @@ private:
             cache[scalar] = splat;
             return splat;
         };
+
+        int sequence = -1, jump = -1, offset = -1;
+        if (counter.state >= 0)
+        {
+            using Op = YdspIrOp;
+            constexpr auto integer = YdspValueType::int32Type;
+            constexpr auto real = YdspValueType::float32Type;
+            const auto constant = [&] (uint32 v)
+            {
+                const int id = newValue (integer, 1);
+                preheaderInsts.push_back ({ Op::constI, id, -1, -1, -1, -1, 0.0, static_cast<int32> (v) });
+                return id;
+            };
+            // Seed consecutive lanes once. Each lane then skips four steps.
+            uint32 a = 1, b = 0;
+            int packed = -1;
+            for (int i = 0; i < lanes; ++i)
+            {
+                a *= static_cast<uint32> (counterMultiplier);
+                b = b * static_cast<uint32> (counterMultiplier) + static_cast<uint32> (counterIncrement);
+                const int product = newValue (integer, 1), seed = newValue (integer, 1);
+                const int bits = newValue (real, 1), next = newValue (real, lanes);
+                preheaderInsts.push_back ({ Op::mulI, product, counter.state, constant (a) });
+                preheaderInsts.push_back ({ Op::addI, seed, product, constant (b) });
+                preheaderInsts.push_back ({ Op::bitcastItoF, bits, seed });
+                preheaderInsts.push_back ({ Op::vinsertF, next, packed, bits, -1, i });
+                packed = next;
+            }
+            sequence = newValue (integer, lanes);
+            jump = newValue (integer, lanes);
+            offset = newValue (integer, lanes);
+            preheaderInsts.push_back ({ Op::bitcastFtoI, sequence, packed });
+            preheaderInsts.push_back ({ Op::vsplat, jump, constant (a) });
+            preheaderInsts.push_back ({ Op::vsplat, offset, constant (b) });
+        }
 
         const auto isSplatOperand = [this] (int value)
         {
@@ -1576,6 +1754,73 @@ private:
                 inst.b = step;
                 newBody.push_back (inst);
                 continue;
+            }
+
+            if (inst.result >= 0)
+            {
+                using Op = YdspIrOp;
+                constexpr auto real = YdspValueType::float32Type;
+                const int v = inst.result;
+                if (v == scan.product || v == counter.product)
+                    continue;
+                if (v == counter.sum)
+                {
+                    fn.valueLanes[v] = lanes;
+                    newBody.push_back ({ Op::movI, v, sequence });
+                    continue;
+                }
+                if (v == counter.state)
+                {
+                    const int bits = newValue (real, lanes), last = newValue (real, 1);
+                    const int scaled = newValue (YdspValueType::int32Type, lanes);
+                    newBody.push_back ({ Op::bitcastItoF, bits, sequence });
+                    newBody.push_back ({ Op::vextractF, last, bits, -1, -1, lanes - 1 });
+                    newBody.push_back ({ Op::bitcastFtoI, v, last });
+                    newBody.push_back ({ Op::mulI, scaled, sequence, jump });
+                    newBody.push_back ({ Op::addI, sequence, scaled, offset });
+                    continue;
+                }
+                if (v == delay.state || v == scan.state)
+                {
+                    if (v == delay.state)
+                        newBody.push_back ({ Op::movF, history, inst.a });
+                    newBody.push_back ({ Op::vextractF, v, inst.a, -1, -1, lanes - 1 });
+                    continue;
+                }
+                if (v == scan.sum)
+                {
+                    // y[n] = d[n] + p*d[n-1] + p^2*d[n-2] + p^3*d[n-3] + p^4*y[n-4].
+                    // Only the last lane of each history carries the incoming state.
+                    const int p = scan.scale;
+                    const int square = newValue (real, 1), fourth = newValue (real, 1);
+                    preheaderInsts.push_back ({ Op::mulF, square, p, p });
+                    preheaderInsts.push_back ({ Op::mulF, fourth, square, square });
+                    const int squares = newValue (real, lanes), fourths = newValue (real, lanes);
+                    preheaderInsts.push_back ({ Op::vsplat, squares, square });
+                    preheaderInsts.push_back ({ Op::vsplat, fourths, fourth });
+                    const int prev = newValue (real, lanes), prevPairs = newValue (real, lanes), prevSum = newValue (real, lanes);
+                    preheaderInsts.push_back ({ Op::vinsertF, prev, -1, scan.state, -1, lanes - 1 });
+                    preheaderInsts.push_back ({ Op::movF, prevPairs, prev });
+                    preheaderInsts.push_back ({ Op::movF, prevSum, prev });
+                    const auto emit = [&] (Op op, int a, int b)
+                    {
+                        const int value = newValue (real, lanes);
+                        newBody.push_back ({ op, value, a, b });
+                        return value;
+                    };
+                    const int d = scan.addend;
+                    const int pairs = emit (Op::addF, d, emit (Op::mulF, emit (Op::vslideF, prev, d), splatOf (p)));
+                    const int lastPair = emit (Op::vslideF, prevPairs, prevPairs);
+                    const int shifted = emit (Op::vslideF, lastPair, emit (Op::vslideF, prevPairs, pairs));
+                    const int prefix = emit (Op::addF, pairs, emit (Op::mulF, shifted, squares));
+                    const int carried = emit (Op::mulF, prevSum, fourths);
+                    fn.valueLanes[v] = lanes;
+                    newBody.push_back ({ Op::addF, v, prefix, carried });
+                    newBody.push_back ({ Op::movF, prev, d });
+                    newBody.push_back ({ Op::movF, prevPairs, pairs });
+                    newBody.push_back ({ Op::movF, prevSum, v });
+                    continue;
+                }
             }
 
             if (const auto* reduction = reductionAt (static_cast<int> (j)))
@@ -1754,7 +1999,7 @@ private:
         if (value < 0)
             return -1;
 
-        if (value == loop.induction || isReductionAccumulator (value))
+        if (value == loop.induction || isReductionAccumulator (value) || carries (value))
             return value;
 
         const auto v = static_cast<size_t> (value);
@@ -2020,8 +2265,22 @@ private:
             preheaderInstructions().push_back ({ YdspIrOp::selectB, scalarCount, overlap, spanValue, tailValue });
         }
 
-        const auto vectorN = newValue (YdspValueType::int32Type, 1);
+        auto vectorN = newValue (YdspValueType::int32Type, 1);
         preheaderInstructions().push_back ({ YdspIrOp::subI, vectorN, endValue, scalarCount });
+        if (scan.state >= 0)
+        {
+            const int limit = newValue (YdspValueType::float32Type, 1), magnitude = newValue (YdspValueType::float32Type, 1);
+            const int stable = newValue (YdspValueType::boolType, 1), zero = newValue (YdspValueType::int32Type, 1);
+            const int guarded = newValue (YdspValueType::int32Type, 1);
+            auto& pre = preheaderInstructions();
+            // Keep nearly undamped poles on the original sample recurrence.
+            pre.push_back ({ YdspIrOp::constF, limit, -1, -1, -1, -1, 1.0 - 1.0 / 4096.0 });
+            pre.push_back ({ YdspIrOp::absF, magnitude, scan.scale });
+            pre.push_back ({ YdspIrOp::ltF, stable, magnitude, limit });
+            pre.push_back ({ YdspIrOp::constI, zero });
+            pre.push_back ({ YdspIrOp::selectB, guarded, stable, vectorN, zero });
+            vectorN = guarded;
+        }
 
         for (auto& inst : fn.blocks[static_cast<size_t> (header)].insts)
             if (inst.op == YdspIrOp::ltI && inst.a == induction)
@@ -2132,6 +2391,9 @@ private:
     std::vector<bool> valueHoisted;
     std::vector<int> tailRemap;
     std::vector<Reduction> reductions;
+    AffineUpdate scan, counter;
+    int counterMultiplier = 0, counterIncrement = 0;
+    Delay delay;
     std::vector<std::pair<StreamRef, StreamRef>> streamGuards;
 };
 

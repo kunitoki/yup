@@ -339,9 +339,9 @@ public:
     */
     void formAdvanceWrap (YdspIrFunction& fn);
 
-    /** Splits a long mono cascade of independent allpass rings into consecutive
-        sample loops so their write heads and base pointers fit in registers.
-        Each loop passes its result to the next through the output stream.
+    /** Batches independent delay rings connected by a single audio signal.
+        Each batch passes its result through the output stream and can process
+        consecutive samples together until the first ring wraps.
     */
     void splitAllpassCascade (YdspIrFunction& fn);
 
