@@ -801,13 +801,13 @@ TEST_F (YuiSvgImporterTests, FiltersBlendingWithTheBackgroundSetTheBlendOfTheEle
     // Nothing is left for a filter to do: the text is drawn as it is, blended
     const auto text = find (imported.drawing, "text");
     ASSERT_TRUE (text.isValid()) << imported.toText();
-    EXPECT_EQ (blendAround (text), "multiply") << imported.toText();
+    EXPECT_EQ (blendAround (text), "BlendMode.multiply") << imported.toText();
     EXPECT_EQ (count (imported.drawing, "layer"), 1) << imported.toText();
 
     // What the filter makes before the blend is blended too
     const auto layer = find (imported.drawing, "layer");
     ASSERT_TRUE (layer.isValid());
-    EXPECT_EQ (blendAround (layer), "screen") << imported.toText();
+    EXPECT_EQ (blendAround (layer), "BlendMode.screen") << imported.toText();
 
     const auto filter = layer.getChildWithName ("filter");
     ASSERT_EQ (filter.getNumChildren(), 1);

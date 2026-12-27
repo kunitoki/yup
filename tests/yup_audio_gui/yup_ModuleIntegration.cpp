@@ -81,7 +81,7 @@ TEST_F (AudioGuiModuleIntegrationTests, ADocumentBuildsTheAudioComponentsWithThe
 {
     const auto parsed = YuiParser::parse (R"yui(
         Column {
-            SpectrumAnalyzer { id: analyzer; displayType: SpectrumDisplay.lines; windowType: blackman; minFrequency: 30; maxFrequency: 18000; }
+            SpectrumAnalyzer { id: analyzer; displayType: SpectrumDisplay.lines; windowType: WindowType.blackman; minFrequency: 30; maxFrequency: 18000; }
             Spectrogram { id: spectrogram; colorMap: SpectrogramColorMap.viridis; historyFrames: 64; }
             CartesianPlane { id: plot; title: "Response"; xMin: 20; xMax: 20000; xScaleType: AxisScale.logarithmic; legendVisible: false; }
             AudioView { id: waveform; channelLabelsVisible: false; }
