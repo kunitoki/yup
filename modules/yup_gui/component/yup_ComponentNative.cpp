@@ -22,6 +22,26 @@
 namespace yup
 {
 
+Component& ComponentNative::getFocusBoundary() const
+{
+    for (auto it = focusBoundaries.rbegin(); it != focusBoundaries.rend(); ++it)
+        if (auto* target = it->get(); target != nullptr && target->getNativeComponent() == this && target->isShowing())
+            return *target;
+
+    return component;
+}
+
+void ComponentNative::setFocusBoundary (Component& boundary, bool active)
+{
+    std::erase_if (focusBoundaries, [&] (const auto& target)
+    {
+        return target == nullptr || target.get() == &boundary;
+    });
+
+    if (active && boundary.getNativeComponent() == this)
+        focusBoundaries.emplace_back (&boundary);
+}
+
 //==============================================================================
 
 ComponentNative::Options& ComponentNative::Options::withFlags (Flags newFlags) noexcept

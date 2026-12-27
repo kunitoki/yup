@@ -117,7 +117,7 @@ class SceneSurface;
         source: "models/device.glb";
 
         Node3D { node: "Knob"; rotation: [0, cutoff.value * 270deg, 0]; }
-        Node3D { node: "Body/Lid"; visible: lid.checked;  Light3D { type: point; } }
+        Node3D { node: "Body/Lid"; visible: lid.checked;  Light3D { type: LightType.point; } }
     }
     @endcode
 

@@ -160,7 +160,7 @@ const ComponentTypeInfo& SceneLightComponent::getClassTypeInfo()
                   { "spot", LightNode::Type::spot } },
                 &SceneLightComponent::getType,
                 &SceneLightComponent::setType,
-                "The kind of light: parallel rays down the -z axis of the node (directional), rays from its position in every direction (point), or within a cone around its -z axis (spot).")
+                "The kind of light: parallel rays down the -z axis of the node (directional), rays from its position in every direction (point), or within a cone around its -z axis (spot).", "LightType")
             .styleableProperty (SceneLightComponentIds::color, &SceneLightComponent::getLightColor, &SceneLightComponent::setLightColor, Colors::white, "The color of the light.")
             .styleableProperty (SceneLightComponentIds::intensity, &SceneLightComponent::getIntensity, &SceneLightComponent::setIntensity, defaults.intensity, "The brightness of the light: in lux for a directional light, in candela for a point or a spot light.")
             .styleableProperty (SceneLightComponentIds::range, &SceneLightComponent::getRange, &SceneLightComponent::setRange, defaults.range, "The distance where a point or a spot light reaches zero, 0 for it to fade with the distance alone.")

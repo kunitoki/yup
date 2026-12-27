@@ -232,7 +232,7 @@ constexpr GrammarNode grammarNodes[] = {
     { "import", { { "path", true, "Imported .yui path." } }, {}, 0 },
     { "tokens", {}, propertyChild },
     { "function", { { "name", true, "Function name." }, { "parameters", false, "Parameter names, separated by commas." }, { "value", true, "The expression of the parameters the function is worth." } }, {}, 0 },
-    { "palette", { { "name", true, "Palette name." }, { "colors", false, "Seed color list." }, { "mode", false, "Palette mode (dark or light)." } }, {}, 0 },
+    { "palette", { { "name", true, "Palette name." }, { "colors", false, "Seed color list." }, { "mode", false, "Palette mode (PaletteMode.dark or PaletteMode.light)." } }, {}, 0 },
     { "style", {}, styleChildren },
     { "rule", { { "selector", true, "CSS-like rule selector." } }, ruleChildren },
     { "keyframes", { { "name", true, "Keyframe sequence name." } }, keyframeChild },

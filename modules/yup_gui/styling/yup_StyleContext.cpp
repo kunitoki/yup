@@ -1251,9 +1251,9 @@ bool StyleContext::evaluate (Component& component,
 
         if (isEnum)
         {
-            const auto enumValue = valueText.unquoted().trim();
+            const auto enumValue = descriptor->parseEnumValue (valueText.trim());
 
-            if (descriptor->enumValues.contains (enumValue))
+            if (enumValue.isNotEmpty())
             {
                 entry.constantValue = enumValue;
                 paletteDependent = false;
@@ -1294,7 +1294,7 @@ bool StyleContext::evaluate (Component& component,
                 label = String (prefix) + String (key.layer) + "]";
             }
 
-            const auto detail = isEnum ? ("expected one of " + descriptor->enumValues.joinIntoString (", "))
+            const auto detail = isEnum ? ("expected one of " + descriptor->getQualifiedEnumValues().joinIntoString (", "))
                                        : (isName ? ("unknown drawing or shader '" + named + "'") : compiled.getErrorMessage());
             report ({ .message = label + ": " + detail, .element = element });
             return false;
@@ -1307,10 +1307,10 @@ bool StyleContext::evaluate (Component& component,
         {
             entry.constantValue = expr->evaluate();
 
-            if (isEnum && ! descriptor->enumValues.contains (entry.constantValue.toString()))
+            if (isEnum)
             {
                 entry.failed = true;
-                report ({ .message = storageId.toString() + ": expected one of " + descriptor->enumValues.joinIntoString (", "), .element = element });
+                report ({ .message = storageId.toString() + ": expected one of " + descriptor->getQualifiedEnumValues().joinIntoString (", "), .element = element });
                 return false;
             }
         }

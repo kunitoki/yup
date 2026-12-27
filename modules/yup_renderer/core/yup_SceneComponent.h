@@ -66,10 +66,10 @@ class SceneNodeComponent;
 
     @code
     Scene3D {
-        background: #101014; exposure: 1.2; toneMapping: agx;
+        background: #101014; exposure: 1.2; toneMapping: ToneMapping.agx;
 
         Camera3D { position: [0, 0.5, 4]; lookAt: [0, 0, 0]; }
-        Light3D  { type: point; position: [2, 3, 2]; intensity: 20; }
+        Light3D  { type: LightType.point; position: [2, 3, 2]; intensity: 20; }
         Model3D  { source: "models/device.glb"; }
 
         Label { text: "Device"; }

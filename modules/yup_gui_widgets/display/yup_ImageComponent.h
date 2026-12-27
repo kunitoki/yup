@@ -36,8 +36,8 @@ namespace yup
     @code
     Image {
         source: "bg.png";
-        fitting: scaleToFit;
-        justification: center;
+        fitting: ContentFit.scaleToFit;
+        justification: Justification.center;
         imageOpacity: 0.9;
     }
     @endcode

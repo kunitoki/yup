@@ -259,6 +259,7 @@ const ComponentTypeInfo& CodeEditor::getClassTypeInfo()
                                      },
                                      .isStyleable = false,
                                      .enumValues = { "none", "cpp", "glsl", "python", "xml", "ydsp", "yui" },
+                                     .enumName = "CodeSyntax",
                                      .description = "The built-in syntax highlighting definition." })
                                  .addProperty (ComponentProperty {
                                      .name = CodeEditorIds::scheme,
@@ -279,6 +280,7 @@ const ComponentTypeInfo& CodeEditor::getClassTypeInfo()
                                      },
                                      .isStyleable = false,
                                      .enumValues = { "default", "monokai", "alabaster", "oneDark", "solarizedDark", "solarizedLight" },
+                                     .enumName = "EditorColorScheme",
                                      .description = "The built-in color scheme used to render the editor." })
                                  .property (CodeEditorIds::readOnly, &CodeEditor::isReadOnly, &CodeEditor::setReadOnly, false, "Whether the editor is read-only.")
                                  .property (CodeEditorIds::lineNumbersVisible, &CodeEditor::isLineNumbersVisible, &CodeEditor::setLineNumbersVisible, true, "Whether the line-number gutter is visible.")

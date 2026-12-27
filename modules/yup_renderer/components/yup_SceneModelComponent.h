@@ -37,7 +37,7 @@ namespace yup
             source: "models/device.glb"; scale: 0.5;
 
             Node3D { node: "Knob"; rotation: [0, cutoff.value * 270deg, 0]; }
-            Light3D { type: point; position: [0, 1, 0]; }
+            Light3D { type: LightType.point; position: [0, 1, 0]; }
         }
     }
     @endcode

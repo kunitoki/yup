@@ -81,7 +81,7 @@ drawing FilterScope {
         fillGradient: linearGradient (#23262a, frame.topLeft, #15171a, frame.bottomLeft);
         stroke: palette.outline.withAlpha (0.75);
         strokeWidth: 1;
-        strokePosition: inside;
+        strokePosition: StrokePosition.inside;
     }
 
     clip {
@@ -122,7 +122,7 @@ drawing FilterScope {
             }
 
             mask {
-                mode: alpha;
+                mode: LayerMaskMode.alpha;
                 path { data: responseArea; fill: #ffffff; }
             }
         }
@@ -132,8 +132,8 @@ drawing FilterScope {
             data: responseCurve;
             stroke: accent.brighter (0.3);
             strokeWidth: 2.0;
-            cap: round;
-            join: round;
+            cap: StrokeCap.round;
+            join: StrokeJoin.round;
         }
 
         circle {
@@ -150,7 +150,7 @@ drawing FilterScope {
             id: badge;
             bounds: rect (screen.left + 9, screen.top + 8, 15, 15);
             data: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M1.5 11.5 C4.5 11.5 5.5 4.5 8 4.5 C10.5 4.5 11.5 11.5 14.5 11.5' fill='none' stroke='#ffffff' stroke-width='1.8' stroke-linecap='round'/></svg>";
-            fitting: scaleToFit;
+            fitting: ContentFit.scaleToFit;
             opacity: enabled ? 0.85 : 0.4;
             tint: accent.brighter (0.35);
             transform: badgeOffset;
@@ -161,8 +161,8 @@ drawing FilterScope {
             id: watermark;
             source: logo;
             bounds: logoBox;
-            fitting: scaleToFit;
-            justification: center;
+            fitting: ContentFit.scaleToFit;
+            justification: Justification.center;
             clipPath: logoClip;
             opacity: enabled ? 0.55 : 0.25;
         }

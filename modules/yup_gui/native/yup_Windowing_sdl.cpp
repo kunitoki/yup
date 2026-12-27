@@ -930,86 +930,122 @@ float SDLComponentNative::getOpacity() const
 
 //==============================================================================
 
+bool SDLComponentNative::acceptsFocus (Component* target) const
+{
+    if (target == nullptr || target->getNativeComponent() != this || ! target->getWantsKeyboardFocus()
+        || ! target->isShowing() || ! target->isEnabled())
+        return false;
+
+    auto& boundary = getFocusBoundary();
+    for (auto* current = target; current != nullptr; current = current->getParentComponent())
+    {
+        if (current->flags.isBeingDeleted || current->flags.relinquishingSubtree
+            || (current == target && current->flags.relinquishingFocus))
+            return false;
+
+        if (current == &boundary)
+            return true;
+    }
+
+    return false;
+}
+
+void SDLComponentNative::reportFocus (Component* target, FocusChangeType cause)
+{
+    if (reportedFocus == target && ! reportedFocus.wasObjectDeleted())
+        return;
+
+    auto previous = reportedFocus;
+    reportedFocus = target;
+    if (auto callback = onKeyboardFocusChanged)
+        callback (previous, reportedFocus, cause);
+}
+
 void SDLComponentNative::setFocusedComponent (Component* comp, FocusChangeType cause)
 {
-    const auto focusNativeWindowIfNeeded = [&]
-    {
-        if (window != nullptr && isVisible() && lastComponentFocused != nullptr)
-        {
-            SDL_RaiseWindow (window);
+    YUP_ASSERT_MESSAGE_THREAD
+    if (comp != nullptr && ! acceptsFocus (comp))
+        return;
 
-            focusNativeWindow (getNativeHandle());
-        }
+    const WeakReference<SDLComponentNative> self (this);
+    const WeakReference<Component> root (&component), target (comp);
+    const auto revision = ++focusRevision;
+    const auto superseded = [&]
+    {
+        return self == nullptr || root == nullptr || root->getNativeComponent() != this || revision != focusRevision;
     };
 
-    if (lastComponentFocused == comp)
+    if (lastComponentFocused == target.get() && target != nullptr && target->isFocused() && hasNativeKeyboardFocus())
     {
-        focusNativeWindowIfNeeded();
+        reportFocus (target.get(), cause);
         return;
     }
 
-    auto compBailOut = Component::BailOutChecker (comp);
-
-    // Check if we need to stop text input for the previously focused component
-    Component* previousComponent = lastComponentFocused.get();
-    WeakReference<Component> previousComponentWeak (previousComponent);
-    bool previousWantsTextInput = previousComponent != nullptr && dynamic_cast<TextInputTarget*> (previousComponent) != nullptr;
-
-    if (lastComponentFocused != nullptr)
+    // Clear the old owner before callbacks: a request from focusLost must not lose it twice.
+    auto previous = lastComponentFocused;
+    lastComponentFocused = nullptr;
+    if (previous != nullptr && previous->isFocused() && ! previous->flags.isBeingDeleted)
     {
-        auto focusBailOut = Component::BailOutChecker (lastComponentFocused.get());
+        previous->internalFocusChanged (false);
+        if (superseded())
+            return;
 
-        lastComponentFocused->internalFocusChanged (false);
-
-        if (! focusBailOut.shouldBailOut())
-            lastComponentFocused->repaint();
-    }
-
-    if (compBailOut.shouldBailOut())
-    {
-        lastComponentFocused = nullptr;
-
-        if (previousWantsTextInput && previousComponentWeak.get() != nullptr)
-            stopTextInput (*previousComponentWeak.get());
-
-        if (previousComponentWeak.get() != nullptr)
-            previousComponentWeak->internalFocusOfComponentChanged (cause);
-
-        return;
-    }
-
-    lastComponentFocused = comp;
-
-    if (previousComponentWeak.get() != nullptr)
-        previousComponentWeak->internalFocusOfComponentChanged (cause);
-
-    // Check if the newly focused component needs text input
-    Component* newComponent = lastComponentFocused.get();
-    bool newWantsTextInput = newComponent != nullptr && dynamic_cast<TextInputTarget*> (newComponent) != nullptr;
-
-    // Stop text input if the previous component had it but the new one doesn't
-    if (previousWantsTextInput && ! newWantsTextInput && previousComponentWeak.get() != nullptr)
-        stopTextInput (*previousComponentWeak.get());
-
-    if (lastComponentFocused != nullptr)
-    {
-        auto focusBailOut = Component::BailOutChecker (lastComponentFocused.get());
-
-        lastComponentFocused->internalFocusChanged (true);
-
-        if (! focusBailOut.shouldBailOut())
+        if (previous != nullptr)
         {
-            lastComponentFocused->repaint();
-            lastComponentFocused->internalFocusOfComponentChanged (cause);
+            previous->repaint();
+            previous->internalFocusOfComponentChanged (cause);
+            if (superseded())
+                return;
         }
     }
 
-    focusNativeWindowIfNeeded();
+    if (previous != nullptr && currentTextInputComponent == previous.get())
+        stopTextInput (*previous);
+
+    if (! acceptsFocus (target.get()))
+    {
+        reportFocus (nullptr, cause);
+        return;
+    }
+
+    lastComponentFocused = target;
+    for (auto* parent = target->getParentComponent(); parent != nullptr; parent = parent->getParentComponent())
+        if (parent->isFocusGroup())
+            parent->rememberedFocus = target;
+
+    if (! hasNativeKeyboardFocus())
+    {
+        // A synchronous activation must see the requested target, not the previous one.
+        if (window == nullptr || ! isVisible() || cause == FocusChangeType::nativeActivation)
+            return;
+
+        SDL_RaiseWindow (window);
+        if (superseded())
+            return;
+        focusNativeWindow (getNativeHandle());
+        if (superseded() || ! hasNativeKeyboardFocus() || ! acceptsFocus (target.get()))
+            return;
+    }
+
+    target->internalFocusChanged (true);
+    if (superseded())
+        return;
+
+    if (target != nullptr)
+    {
+        target->repaint();
+        target->internalFocusOfComponentChanged (cause);
+        if (superseded())
+            return;
+    }
+
+    reportFocus (target.get(), cause);
 }
 
 Component* SDLComponentNative::getFocusedComponent() const
 {
-    return hasNativeKeyboardFocus() ? lastComponentFocused.get() : nullptr;
+    auto* target = lastComponentFocused.get();
+    return target != nullptr && target->isFocused() && hasNativeKeyboardFocus() ? target : nullptr;
 }
 
 //==============================================================================
@@ -2387,7 +2423,7 @@ void SDLComponentNative::handleMouseUp (const Point<float>& position, MouseEvent
 
     rememberPointerPosition (pointerPosition);
 
-    if (! wasCanceled && ! wasUnbounded && ! event.isTouch() && isMouseOutsideWindow (window))
+    if (! wasCanceled && ! wasUnbounded && ! event.isTouch() && ! hasNativeKeyboardFocus() && isMouseOutsideWindow (window))
         handleFocusChanged (false);
 }
 
@@ -2816,19 +2852,38 @@ void SDLComponentNative::handleMouseLeave (const Point<float>& position)
 
 //==============================================================================
 
-void SDLComponentNative::handleKeyDown (const KeyPress& keys, const Point<float>& position)
+void SDLComponentNative::handleKeyEvent (const KeyPress& keys, const Point<float>& position, bool isDown)
 {
+    const WeakReference<Component> root (&component);
+    const auto attached = [&] { return root != nullptr && root->getNativeComponent() == this; };
+    const auto revision = focusRevision;
     updateKeyModifiers (keys.getModifiers());
 
-    if (Desktop::hasInputFilters() && Desktop::getInstance()->filterKeyDown (component, keys, position))
+    if (! attached())
         return;
 
-    // SDL repeats a held key, so only the transition from up to down is a state change.
-    if (keyState[keys.getKey()] == 0)
+    if (Desktop::hasInputFilters())
     {
-        keyState.set (keys.getKey(), 1);
+        auto* desktop = Desktop::getInstance();
+        const bool filtered = isDown ? desktop->filterKeyDown (component, keys, position)
+                                     : desktop->filterKeyUp (component, keys, position);
+        if (filtered || ! attached())
+            return;
+    }
 
-        getKeyboardEventTarget()->internalKeyStateChanged (keys, true);
+    // SDL repeats a held key without a state change.
+    if ((keyState[keys.getKey()] != 0) != isDown)
+    {
+        keyState.set (keys.getKey(), isDown ? 1 : 0);
+        getKeyboardEventTarget()->internalKeyStateChanged (keys, isDown);
+        if (! attached())
+            return;
+    }
+
+    if (! isDown)
+    {
+        getKeyboardEventTarget()->internalKeyUp (keys, position);
+        return;
     }
 
     // A drag takes the gesture away from the focused component, so it also takes Escape: otherwise
@@ -2845,35 +2900,33 @@ void SDLComponentNative::handleKeyDown (const KeyPress& keys, const Point<float>
         }
     }
 
-    if (lastComponentFocused != nullptr)
-        lastComponentFocused->internalKeyDown (keys, position); // TODO: remove position
-    else
-        component.internalKeyDown (keys, position);
-}
-
-void SDLComponentNative::handleKeyUp (const KeyPress& keys, const Point<float>& position)
-{
-    updateKeyModifiers (keys.getModifiers());
-
-    if (Desktop::hasInputFilters() && Desktop::getInstance()->filterKeyUp (component, keys, position))
+    if (getKeyboardEventTarget()->internalKeyDown (keys, position) || ! attached() || revision != focusRevision)
         return;
 
-    if (keyState[keys.getKey()] != 0)
+    const auto modifiers = keys.getModifiers();
+    if (modifiers.isControlDown() || modifiers.isCommandDown() || modifiers.isAltDown() || modifiers.isSuperDown())
+        return;
+
+    if (keys.getKey() == KeyPress::tabKey)
+        component.moveKeyboardFocus (modifiers.isShiftDown() ? FocusMove::previous : FocusMove::next);
+    else if (! modifiers.isShiftDown())
     {
-        keyState.set (keys.getKey(), 0);
-
-        getKeyboardEventTarget()->internalKeyStateChanged (keys, false);
+        switch (keys.getKey())
+        {
+            case KeyPress::leftKey:  component.moveKeyboardFocus (FocusMove::left); break;
+            case KeyPress::rightKey: component.moveKeyboardFocus (FocusMove::right); break;
+            case KeyPress::upKey:    component.moveKeyboardFocus (FocusMove::up); break;
+            case KeyPress::downKey:  component.moveKeyboardFocus (FocusMove::down); break;
+        }
     }
-
-    if (lastComponentFocused != nullptr)
-        lastComponentFocused->internalKeyUp (keys, position); // TODO: remove position
-    else
-        component.internalKeyUp (keys, position);
 }
 
 Component* SDLComponentNative::getKeyboardEventTarget()
 {
-    return lastComponentFocused != nullptr ? lastComponentFocused.get() : std::addressof (component);
+    if (auto* target = getFocusedComponent(); acceptsFocus (target))
+        return target;
+
+    return &getFocusBoundary();
 }
 
 void SDLComponentNative::updateKeyModifiers (KeyModifiers modifiers)
@@ -2888,7 +2941,7 @@ void SDLComponentNative::updateKeyModifiers (KeyModifiers modifiers)
 
 void SDLComponentNative::handleTextInput (const String& textInput)
 {
-    if (! hasNativeKeyboardFocus() || currentTextInputComponent == nullptr)
+    if (currentTextInputComponent == nullptr || currentTextInputComponent.get() != getFocusedComponent() || ! acceptsFocus (currentTextInputComponent.get()))
         return;
 
     currentTextInputComponent->internalTextInput (textInput);
@@ -3084,6 +3137,10 @@ void SDLComponentNative::handleFocusChanged (bool gotFocus)
 {
     YUP_PROFILE_INTERNAL_TRACE();
 
+    const WeakReference<Component> root (&component);
+    const auto revision = ++focusRevision;
+    const auto attached = [&] { return root != nullptr && root->getNativeComponent() == this; };
+
     YUP_MODULE_DBG (GUI_WINDOWING, "SDL: handleFocusChanged " << String (gotFocus ? "true" : "false") << ", rendering=" << String (isRendering() ? "true" : "false"));
 
     if (! updateOnlyWhenFocused)
@@ -3094,33 +3151,35 @@ void SDLComponentNative::handleFocusChanged (bool gotFocus)
         if (! isRendering())
             startRendering();
 
-        component.internalFocusChanged (true);
+        if (! component.isFocused())
+            component.internalFocusChanged (true);
 
-        if (lastComponentFocused != nullptr && lastComponentFocused.get() != std::addressof (component))
-        {
-            auto focusBailOut = Component::BailOutChecker (lastComponentFocused.get());
+        if (! attached() || revision != focusRevision)
+            return;
 
-            lastComponentFocused->focusGained();
+        if (! acceptsFocus (lastComponentFocused.get()))
+            lastComponentFocused = nullptr;
 
-            if (! focusBailOut.shouldBailOut())
-            {
-                lastComponentFocused->repaint();
-                lastComponentFocused->internalFocusOfComponentChanged (FocusChangeType::focusChangedDirectly);
-            }
-        }
+        if (lastComponentFocused != nullptr && ! lastComponentFocused->isFocused())
+            setFocusedComponent (lastComponentFocused.get(), FocusChangeType::nativeActivation);
+        else
+            reportFocus (lastComponentFocused.get(), FocusChangeType::nativeActivation);
     }
     else
     {
         if (lastComponentFocused != nullptr && lastComponentFocused.get() != std::addressof (component))
         {
-            auto focusBailOut = Component::BailOutChecker (lastComponentFocused.get());
+            const auto previous = lastComponentFocused;
+            if (previous->isFocused())
+                previous->internalFocusChanged (false);
 
-            lastComponentFocused->focusLost();
+            if (! attached())
+                return;
 
-            if (! focusBailOut.shouldBailOut())
+            if (previous != nullptr && revision == focusRevision)
             {
-                lastComponentFocused->repaint();
-                lastComponentFocused->internalFocusOfComponentChanged (FocusChangeType::focusChangedDirectly);
+                previous->repaint();
+                previous->internalFocusOfComponentChanged (FocusChangeType::nativeActivation);
             }
         }
         else if (currentTextInputComponent != nullptr)
@@ -3129,7 +3188,16 @@ void SDLComponentNative::handleFocusChanged (bool gotFocus)
             SDL_StopTextInput (window);
         }
 
-        component.internalFocusChanged (false);
+        if (! attached())
+            return;
+        if (component.isFocused())
+            component.internalFocusChanged (false);
+        if (! attached())
+            return;
+        if (revision == focusRevision)
+            reportFocus (nullptr, FocusChangeType::nativeActivation);
+        if (! attached())
+            return;
 
         enableUnboundedMouseMovement (false, {});
 
@@ -3482,7 +3550,7 @@ void SDLComponentNative::handleEvent (SDL_Event* event)
             auto keyPress = toKeyPress (event->key.key, event->key.scancode, modifiers);
 
             if (event->key.windowID == SDL_GetWindowID (window))
-                processEvent ([this, keyPress] { handleKeyDown (keyPress, getCursorPosition()); });
+                processEvent ([this, keyPress] { handleKeyEvent (keyPress, getCursorPosition(), true); });
 
             break;
         }
@@ -3495,7 +3563,7 @@ void SDLComponentNative::handleEvent (SDL_Event* event)
             auto keyPress = toKeyPress (event->key.key, event->key.scancode, modifiers);
 
             if (event->key.windowID == SDL_GetWindowID (window))
-                processEvent ([this, keyPress] { handleKeyUp (keyPress, getCursorPosition()); });
+                processEvent ([this, keyPress] { handleKeyEvent (keyPress, getCursorPosition(), false); });
 
             break;
         }

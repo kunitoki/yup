@@ -7,7 +7,7 @@ drawing Icon {
     viewport {
         bounds: rect (14, 14, 8, 8);
         viewBox: rect (0, 0, 100, 100);
-        fitting: scaleToFill;
+        fitting: ContentFit.scaleToFill;
         rect { bounds: bounds; fill: palette.text; }
     }
 }
@@ -17,7 +17,7 @@ style {
 }
 
 Row {
-    gap: 24; justify: center; align: center;
+    gap: 24; justify: LayoutJustification.center; align: LayoutAlignment.center;
 
     Component { class: icon; preferredWidth: 24;  preferredHeight: 24; }
     Component { class: icon; preferredWidth: 48;  preferredHeight: 48; }

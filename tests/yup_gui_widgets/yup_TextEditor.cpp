@@ -575,14 +575,43 @@ TEST_F (TextEditorTests, WordDeletionBackwardForward)
     EXPECT_EQ (String (""), editor->getText());
 }
 
-TEST_F (TextEditorTests, TabKeyIgnoredInSingleLineMode)
+TEST_F (TextEditorTests, TabAndShiftTabLeaveFocusTraversalToTheWindow)
 {
     editor->setText ("Hello");
-    editor->setCaretPosition (5);
-    EXPECT_FALSE (editor->isMultiLine());
 
-    editor->keyDown (KeyPress (KeyPress::tabKey), {});
-    EXPECT_EQ (String ("Hello"), editor->getText());
+    for (const bool multiLine : { false, true })
+    {
+        editor->setMultiLine (multiLine);
+        editor->selectAll();
+        EXPECT_FALSE (editor->keyDown (KeyPress (KeyPress::tabKey), {}));
+        EXPECT_FALSE (editor->keyDown (KeyPress (KeyPress::tabKey, KeyModifiers::shiftMask), {}));
+        EXPECT_EQ ("Hello", editor->getText());
+        EXPECT_TRUE (editor->hasSelection());
+    }
+}
+
+TEST_F (TextEditorTests, TabKeySpacesReplacesTheSelectionOnlyForPlainTabInEditableMultilineText)
+{
+    editor->setProperty (Identifier ("tabKeySpaces"), 4);
+    editor->setText ("Hello");
+    const KeyPress tab (KeyPress::tabKey);
+    EXPECT_FALSE (editor->keyDown (tab, {}));
+
+    editor->setMultiLine (true);
+    editor->setReadOnly (true);
+    EXPECT_FALSE (editor->keyDown (tab, {}));
+
+    editor->setReadOnly (false);
+    editor->selectAll();
+    EXPECT_FALSE (editor->keyDown (KeyPress (KeyPress::tabKey, KeyModifiers::shiftMask), {}));
+    EXPECT_FALSE (editor->keyDown (KeyPress (KeyPress::tabKey, KeyModifiers::controlMask), {}));
+    EXPECT_EQ ("Hello", editor->getText());
+    EXPECT_TRUE (editor->keyDown (tab, {}));
+    EXPECT_EQ ("    ", editor->getText());
+    EXPECT_EQ (4, editor->getCaretPosition());
+
+    editor->setTabKeySpaces (0);
+    EXPECT_FALSE (editor->keyDown (tab, {}));
 }
 
 TEST_F (TextEditorTests, KeyDownClaimsTypingButLeavesOtherKeysToTheComponentsAround)
@@ -644,14 +673,18 @@ TEST_F (TextEditorTests, TellsWhenItLosesTheKeyboardFocus)
     EXPECT_EQ (losses, 1);
 }
 
-TEST_F (TextEditorTests, TabKeyInsertsInMultiLineMode)
+TEST_F (TextEditorTests, TabsLayOutAsSpacesWithoutChangingTheText)
 {
-    editor->setMultiLine (true);
-    editor->setText ("Hello");
-    editor->setCaretPosition (5);
+    editor->setBounds (0.0f, 0.0f, 200.0f, 30.0f);
+    editor->setText ("a b");
+    editor->setCaretPosition (2);
+    const auto afterSpace = editor->getCaretBounds();
+    ASSERT_FALSE (afterSpace.isEmpty());
 
-    editor->keyDown (KeyPress (KeyPress::tabKey), {});
-    EXPECT_EQ (String ("Hello\t"), editor->getText());
+    editor->setText ("a\tb");
+    editor->setCaretPosition (2);
+    EXPECT_EQ (afterSpace, editor->getCaretBounds());
+    EXPECT_EQ ("a\tb", editor->getText());
 }
 
 TEST_F (TextEditorTests, MoveCaretUpDownMultiLine)

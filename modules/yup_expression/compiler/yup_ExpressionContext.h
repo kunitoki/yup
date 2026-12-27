@@ -212,6 +212,17 @@ public:
     /** Returns the type with the given name, or nullptr. */
     const ExpressionType* findType (StringRef name) const;
 
+    /** Returns the qualified prefix for a type, e.g. "FocusDirection." for "focusDirection". */
+    static String getEnumPrefix (const String& name)
+    {
+        return name.substring (0, 1).toUpperCase() + name.substring (1) + ".";
+    }
+
+    /** Requires explicit Type.value names. Call before registering enumerations.
+        The optional callback maps a registered type name to its prefix, including the dot.
+    */
+    void requireQualifiedEnumValues (String (*prefix) (const String&) = getEnumPrefix) { enumPrefix = prefix; }
+
     /** Registers a C++ enumeration as a type whose values are named constants.
 
         Each value can be written qualified as `typeName.valueName`, or as the bare `valueName` when no
@@ -510,6 +521,7 @@ private:
     std::vector<Variable> outputs;
     std::shared_ptr<Declarations> declarations;
     SymbolResolver symbolResolver;
+    String (*enumPrefix) (const String&) = nullptr;
 };
 
 //==============================================================================

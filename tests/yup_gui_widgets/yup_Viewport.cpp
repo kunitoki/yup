@@ -152,6 +152,29 @@ TEST (ViewportTests, ScrollsTheSmallestAmountToShowAnArea)
     EXPECT_FLOAT_EQ (350.0f + 20.0f - viewport.getVisibleArea().getHeight(), viewport.getViewPosition().getY());
 }
 
+TEST (ViewportTests, RevealsOnlyTheGainingFocusTarget)
+{
+    Viewport viewport;
+    viewport.setBounds (0, 0, 100, 100);
+    viewport.setVisible (true);
+    Component content, field;
+    content.setSize (300, 400);
+    viewport.setViewedComponent (&content, false);
+    content.addAndMakeVisible (field);
+    field.setBounds (250, 350, 20, 20);
+    field.setWantsKeyboardFocus (true);
+    ComponentTestHelper<Component>::attachMockNative (viewport);
+    field.takeKeyboardFocus();
+    ComponentTestHelper<Component>::triggerFocusOfComponentChanged (field, FocusChangeType::focusChangedByTraversal);
+    EXPECT_FLOAT_EQ (270.0f - viewport.getVisibleArea().getWidth(), viewport.getViewPosition().getX());
+    EXPECT_FLOAT_EQ (370.0f - viewport.getVisibleArea().getHeight(), viewport.getViewPosition().getY());
+    field.leaveKeyboardFocus();
+    viewport.setViewPosition ({ 0, 0 });
+    ComponentTestHelper<Component>::triggerFocusOfComponentChanged (field, FocusChangeType::focusChangedByTraversal);
+    EXPECT_EQ (Point<float>(), viewport.getViewPosition());
+    ComponentTestHelper<Component>::detachMockNative (viewport);
+}
+
 TEST (ViewportTests, MouseWheelScrollsTheVisibleContent)
 {
     Viewport viewport;

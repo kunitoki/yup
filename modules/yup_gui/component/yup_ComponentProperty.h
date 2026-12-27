@@ -181,6 +181,9 @@ struct ComponentProperty
     /** The allowed values for an @ref Type::enumeration property. */
     StringArray enumValues;
 
+    /** The enum type exposed in markup, e.g. LightType. Defaults to the capitalized property name. */
+    String enumName;
+
     /** A human readable description, surfaced by the schema and tooling. */
     String description;
 
@@ -199,6 +202,35 @@ struct ComponentProperty
 
     /** Returns the key used to store a store-backed value: @ref storageId, or @ref name when unset. */
     const Identifier& getStorageKey() const noexcept { return storageId.isValid() ? storageId : name; }
+
+    /** Returns the markup prefix including the trailing dot. */
+    String getEnumPrefix() const
+    {
+        return enumName.isNotEmpty() ? enumName + "." : ExpressionContext::getEnumPrefix (name.toString());
+    }
+
+    /** Returns the qualified enumeration literals accepted by markup, in declaration order. */
+    StringArray getQualifiedEnumValues() const
+    {
+        StringArray result;
+        const auto prefix = getEnumPrefix();
+        for (const auto& value : enumValues)
+            result.add (prefix + value);
+        return result;
+    }
+
+    /** Converts a qualified markup literal to the value stored by this property, or an empty string on failure. */
+    String parseEnumValue (const String& literal) const
+    {
+        const auto prefix = getEnumPrefix();
+        if (literal.startsWith (prefix))
+        {
+            const auto value = literal.substring (prefix.length());
+            if (enumValues.contains (value))
+                return value;
+        }
+        return {};
+    }
 
     /** Returns the scalar and special type names recognized in `.yui` property declarations. */
     static const StringArray& getDeclaredTypeNames()

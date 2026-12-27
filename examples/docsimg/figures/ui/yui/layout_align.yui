@@ -13,8 +13,8 @@ component Tray : Row {
 Row {
     gap: 20;
 
-    Tray { name: "start";   align: start;  tall: 56; }
-    Tray { name: "center";  align: center; tall: 56; }
-    Tray { name: "end";     align: end;    tall: 56; }
-    Tray { name: "stretch"; align: stretch; }
+    Tray { name: "start";   align: LayoutAlignment.start;  tall: 56; }
+    Tray { name: "center";  align: LayoutAlignment.center; tall: 56; }
+    Tray { name: "end";     align: LayoutAlignment.end;    tall: 56; }
+    Tray { name: "stretch"; align: LayoutAlignment.stretch; }
 }

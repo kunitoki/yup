@@ -629,7 +629,10 @@ bool StyleSelector::Compound::matches (const Component& component, const Compone
 
         if (attribute.op == AttributeOperator::equals || attribute.op == AttributeOperator::notEquals)
         {
-            if (hasAttributeValue (value, attribute.value) != (attribute.op == AttributeOperator::equals))
+            const auto* property = component.getTypeInfo().findProperty (attribute.name);
+            const auto isEnum = property != nullptr && property->type == ComponentProperty::Type::enumeration;
+            const auto expected = isEnum ? property->parseEnumValue (attribute.value) : attribute.value;
+            if ((isEnum && expected.isEmpty()) || hasAttributeValue (value, expected) != (attribute.op == AttributeOperator::equals))
                 return false;
 
             continue;

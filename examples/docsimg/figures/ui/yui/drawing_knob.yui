@@ -11,9 +11,9 @@ drawing Knob {
         opacity: enabled ? 1 : 0.4;
 
         arc { id: track; center: bounds.center; radius: r - 2; from: a0; to: a1;
-              stroke: trackColor; strokeWidth: 3; cap: round; }
+              stroke: trackColor; strokeWidth: 3; cap: StrokeCap.round; }
         arc { id: value; center: bounds.center; radius: r - 2; from: a0; to: av;
-              stroke: thumbColor; strokeWidth: 3; cap: round; }
+              stroke: thumbColor; strokeWidth: 3; cap: StrokeCap.round; }
 
         repeat i in 0 .. 11 {
             line { from: polar (bounds.center, r * 0.6, lerp (a0, a1, i / 10.0));
@@ -23,7 +23,7 @@ drawing Knob {
         group {
             transform: transform.rotation (av, bounds.center.x, bounds.center.y);
             line { id: needle; from: polar (bounds.center, r * 0.5, 0); to: polar (bounds.center, r - 2, 0);
-                   stroke: thumbColor; strokeWidth: 3; cap: round; }
+                   stroke: thumbColor; strokeWidth: 3; cap: StrokeCap.round; }
         }
     }
 

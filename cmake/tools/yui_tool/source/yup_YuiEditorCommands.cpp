@@ -748,6 +748,23 @@ void addMembersOf (Completions& found, const std::vector<YuiToolSource>& sources
             if ((symbol.kind == "local" || symbol.kind == "parameter") && symbol.name == owner && start >= symbol.scopeStart && start < symbol.scopeEnd)
                 return;
 
+    if (! qualified && owner.isNotEmpty() && CharacterFunctions::isUpperCase (owner[0]))
+    {
+        const auto prefix = owner + ".";
+        if (const auto* enums = expressions()["enumerations"].getDynamicObject())
+            for (const auto& entry : enums->getProperties())
+                for (const auto& value : entry.value)
+                    if (value.toString().startsWith (prefix))
+                        found.add (value.toString().substring (prefix.length()), "value", owner);
+
+        if (const auto* current = index.findComponentAt (start))
+            if (const auto* info = resolveType (sources, elementType (*current)))
+                for (const auto* property : info->getAllProperties())
+                    if (! property->enumValues.isEmpty() && property->getEnumPrefix() == prefix)
+                        for (const auto& value : property->enumValues)
+                            found.add (value, "value", owner);
+    }
+
     if (! qualified && owner == "palette")
     {
         for (const auto& role : ThemePalette::getRoleNames())
@@ -768,6 +785,8 @@ void addMembersOf (Completions& found, const std::vector<YuiToolSource>& sources
     else if (const auto type = receiverType (index, owner, start); ! qualified && type.isNotEmpty())
     {
         addTypeMembers (found, sources, type);
+        found.add ("focus", "function", "Component");
+        found.add ("moveFocus", "function", "Component");
         if (type == "PageSlot")
             for (const auto* call : { "push", "replace", "pop", "close", "retry" })
                 found.add (call, "function", "PageSlot");
@@ -968,10 +987,11 @@ void addValuesOf (Completions& found, const std::vector<YuiToolSource>& sources,
         return;
     }
 
-    if (property == "mode" && inner != nullptr && inner->getKeyword() == "palette")
+    if (property == "cursor" || (property == "mode" && inner != nullptr && inner->getKeyword() == "palette"))
     {
-        found.add ("dark", "value");
-        found.add ("light", "value");
+        const Identifier key (property == "mode" ? "paletteMode" : "cursor");
+        for (const auto& value : expressions()["enumerations"][key])
+            found.add (value.toString(), "value", property);
         return;
     }
 
@@ -987,8 +1007,10 @@ void addValuesOf (Completions& found, const std::vector<YuiToolSource>& sources,
                     if (symbol.kind == "keyframes")
                         found.add (symbol.name, "value", "@keyframes");
 
-            for (const auto* name : { "infinite", "normal", "reverse", "alternate", "alternateReverse", "forwards", "backwards", "both" })
-                found.add (name, "value");
+            found.add ("infinite", "value");
+            for (const auto* key : { "animationDirection", "animationFillMode" })
+                for (const auto& value : expressions()["enumerations"][Identifier (key)])
+                    found.add (value.toString(), "value");
         }
         else
         {
@@ -1039,13 +1061,14 @@ void addValuesOf (Completions& found, const std::vector<YuiToolSource>& sources,
     if (info != nullptr)
     {
         if (const auto* candidate = info->findProperty (Identifier (property)))
-            for (const auto& value : candidate->enumValues)
+            for (const auto& value : candidate->getQualifiedEnumValues())
                 found.add (value, "value", property);
 
     }
     else
     {
-        for (const auto& value : expressions()["enumerations"][Identifier (property)])
+        const auto key = property == "mode" && inner != nullptr ? (inner->getKeyword() == "mask" ? String ("maskMode") : String ("blend")) : property;
+        for (const auto& value : expressions()["enumerations"][Identifier (key)])
             found.add (value.toString(), "value", property);
     }
 
@@ -1346,6 +1369,13 @@ var complete (const std::vector<YuiToolSource>& sources, int offset, const YuiTo
 
     const auto statement = index.getCode (boundary, typed).trim();
 
+    if (statement.endsWithChar ('(') && statement.dropLastCharacters (1).trimEnd().endsWith (".moveFocus"))
+    {
+        for (const auto& value : expressions()["enumerations"]["focusMove"])
+            found.add (value.toString(), "value", "FocusMove");
+        return found.toJson();
+    }
+
     if (statement == "transition" && inner != nullptr && inner->getKeyword() == "state")
     {
         for (const auto& symbol : index.getSymbols())
@@ -1526,6 +1556,11 @@ StringArray callLabels (const std::vector<YuiToolSource>& sources, const String&
         for (const auto& candidate : *candidates)
             if (const auto label = candidate.toString(); callName (label) == name)
                 labels.addIfNotAlreadyThere (label);
+
+    if (type.isNotEmpty())
+        for (const String label : { "focus ()", "moveFocus (FocusMove)" })
+            if (callName (label) == name)
+                labels.add (label);
 
     if (type == "PageSlot")
         for (const String label : { "push (path)", "replace (path)", "pop ()", "close ()", "retry ()" })

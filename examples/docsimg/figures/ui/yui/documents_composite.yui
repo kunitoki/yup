@@ -3,15 +3,15 @@ component LabeledKnob : Column {
     property label: string = "VALUE";
     property alias value <=> dial.value;
 
-    align: stretch;
+    align: LayoutAlignment.stretch;
     gap: 4;
 
-    Slider { id: dial; sliderType: rotaryVerticalDrag; flexGrow: 1; }
-    Label  { text: root.label; justification: center; preferredHeight: 18; }
+    Slider { id: dial; sliderType: SliderType.rotaryVerticalDrag; flexGrow: 1; }
+    Label  { text: root.label; justification: Justification.center; preferredHeight: 18; }
 }
 
 Row {
-    justify: center;
+    justify: LayoutJustification.center;
     gap: 24;
 
     LabeledKnob { label: "CUTOFF";    value: 0.7; preferredWidth: 90; }

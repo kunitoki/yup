@@ -38,7 +38,7 @@ namespace yup
     its palettes, its named drawings, which rules select with `drawing:`, and its shaders.
 
     @code
-    palette Ember { colors: "#1b1b1e, #ff8800"; mode: dark; accent: #ff9a1f; }
+    palette Ember { colors: "#1b1b1e, #ff8800"; mode: PaletteMode.dark; accent: #ff9a1f; }
 
     drawing Knob { arc { ... stroke: thumbColor; } }
 
@@ -168,7 +168,7 @@ public:
 
     /** The palettes declared under one name: a dark one, a light one, or both.
 
-        Two `palette` blocks sharing a name, one `mode: dark` and one `mode: light`, are the
+        Two `palette` blocks sharing a name, one `mode: PaletteMode.dark` and one `mode: PaletteMode.light`, are the
         two versions of one palette, and the mode of the application theme picks between them.
     */
     struct PaletteVersions
@@ -182,10 +182,10 @@ public:
         /** Returns true when there is a dark and a light version, so the palette follows the theme. */
         bool followsTheme() const noexcept { return dark.has_value() && light.has_value(); }
 
-        /** The palette declared with `mode: dark`, or without a mode. */
+        /** The palette declared with `mode: PaletteMode.dark`, or without a mode. */
         std::optional<ThemePalette> dark;
 
-        /** The palette declared with `mode: light`. */
+        /** The palette declared with `mode: PaletteMode.light`. */
         std::optional<ThemePalette> light;
     };
 

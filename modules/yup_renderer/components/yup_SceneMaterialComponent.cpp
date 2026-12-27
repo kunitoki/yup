@@ -759,6 +759,7 @@ const ComponentTypeInfo& SceneMaterialComponent::getClassTypeInfo()
                         self.setValue (self.material->alphaMode, static_cast<Material::AlphaMode> (index), property);
                 },
                 .enumValues = modes,
+                .enumName = "MaterialAlphaMode",
                 .description = "How the alpha of the base color is used: ignored (opaque), cut out below alphaCutoff (mask) or blended over what is behind (blend)." });
         };
 

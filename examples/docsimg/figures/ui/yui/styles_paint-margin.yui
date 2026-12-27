@@ -10,7 +10,7 @@ style {
 }
 
 Row {
-    gap: 96; justify: center; align: center;
+    gap: 96; justify: LayoutJustification.center; align: LayoutAlignment.center;
 
     Component { class: lamp; preferredWidth: 40; preferredHeight: 40; }
     Component { class: "lamp room"; preferredWidth: 40; preferredHeight: 40; }

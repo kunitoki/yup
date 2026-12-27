@@ -2,7 +2,7 @@
 drawing Scale {
     repeat i in 0 .. 41 {
         line { from: point (4 + i * 5, bounds.height); to: point (4 + i * 5, bounds.height - (i % 5 == 0 ? 28 : 14));
-               stroke: i < 26 ? palette.accent : palette.outline; strokeWidth: 2; cap: round; }
+               stroke: i < 26 ? palette.accent : palette.outline; strokeWidth: 2; cap: StrokeCap.round; }
     }
 }
 
@@ -45,7 +45,7 @@ style {
 }
 
 Row {
-    gap: 32; justify: center; align: center;
+    gap: 32; justify: LayoutJustification.center; align: LayoutAlignment.center;
 
     Component { class: scale; preferredWidth: 212; preferredHeight: 44; }
     Component { class: ring;  preferredWidth: 124; preferredHeight: 124; }

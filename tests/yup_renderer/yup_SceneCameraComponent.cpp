@@ -45,7 +45,7 @@ TEST_F (SceneCameraComponentTests, PropertiesReachTheCameraNode)
         Scene3D {
             id: view;
 
-            Camera3D { id: camera; fov: 60deg; near: 0.5; far: 50; projection: orthographic; orthographicSize: 3; }
+            Camera3D { id: camera; fov: 60deg; near: 0.5; far: 50; projection: CameraProjection.orthographic; orthographicSize: 3; }
             Camera3D { id: plain; }
         })yui");
 
@@ -320,7 +320,7 @@ TEST_F (SceneCameraComponentTests, AnOrthographicCameraWhoseFarPlaneIsNotBeyondI
                                                  "    id: view;\n"
                                                  "    Camera3D {\n"
                                                  "        id: camera;\n"
-                                                 "        projection: orthographic;\n"
+                                                 "        projection: CameraProjection.orthographic;\n"
                                                  "        far: 0;\n"
                                                  "    }\n"
                                                  "}");

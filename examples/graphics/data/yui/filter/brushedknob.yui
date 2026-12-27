@@ -62,13 +62,13 @@ drawing BrushedKnob {
     circle { id: ring; center: c; radius: knobRadius;
              fillGradient: linearGradient (backgroundColor.brighter (0.025), c.translated (0, -knobRadius),
                                            backgroundColor.darker (0.02), c.translated (0, knobRadius));
-             stroke: rgba (0, 0, 0, 0.6); strokeWidth: max (1.0, knobRadius * 0.02); strokePosition: inside; }
+             stroke: rgba (0, 0, 0, 0.6); strokeWidth: max (1.0, knobRadius * 0.02); strokePosition: StrokePosition.inside; }
 
     circle { id: ringRim; center: c; radius: knobRadius * 0.975;
-             strokeGradient: rim.withMultipliedAlpha (0.55); strokeWidth: max (1.0, knobRadius * 0.02); strokePosition: inside; }
+             strokeGradient: rim.withMultipliedAlpha (0.55); strokeWidth: max (1.0, knobRadius * 0.02); strokePosition: StrokePosition.inside; }
 
     arc { id: crest; center: c; radius: knobRadius * 0.885; from: 205deg; to: 280deg;
-          stroke: rgba (255, 255, 255, 0.1); strokeWidth: knobRadius * 0.05; cap: round; feather: knobRadius * 0.05; }
+          stroke: rgba (255, 255, 255, 0.1); strokeWidth: knobRadius * 0.05; cap: StrokeCap.round; feather: knobRadius * 0.05; }
 
     // The wall around the cap
     circle { id: wall; center: c; radius: capRadius * 1.035; fill: rgba (0, 0, 0, 0.85); }
@@ -83,7 +83,7 @@ drawing BrushedKnob {
                                .withStop (metalColor.darker (0.39), 0.58).withStop (metalColor.darker (0.13), 0.65)
                                .withStop (metalColor, 0.71).withStop (metalColor.darker (0.19), 0.79)
                                .withStop (metalColor.darker (0.32), 0.875);
-             stroke: rgba (0, 0, 0, 0.3); strokeWidth: max (1.0, capRadius * 0.02); strokePosition: inside; }
+             stroke: rgba (0, 0, 0, 0.3); strokeWidth: max (1.0, capRadius * 0.02); strokePosition: StrokePosition.inside; }
 
     // A disabled cap loses its sheen under a dull veil
     circle { id: veil; center: c; radius: capRadius; fill: metalColor.darker (0.42).withAlpha (enabled ? 0.0 : 0.7); }
@@ -92,5 +92,5 @@ drawing BrushedKnob {
 
     // The pointer, across the ring
     line { id: pointer; from: polar (c, capRadius * 1.07, av); to: polar (c, knobRadius * 0.95, av);
-           stroke: enabled ? thumbColor : ink; strokeWidth: max (1.5, knobRadius * 0.06); cap: round; }
+           stroke: enabled ? thumbColor : ink; strokeWidth: max (1.5, knobRadius * 0.06); cap: StrokeCap.round; }
 }

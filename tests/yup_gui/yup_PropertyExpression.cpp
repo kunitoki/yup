@@ -516,7 +516,7 @@ TEST_F (PropertyExpressionTests, WhatOnlyLooksLikeALiteralIsLeftToTheCompiler)
     EXPECT_DOUBLE_EQ (static_cast<double> (evaluate (slider, "width")), 40.0);
     EXPECT_TRUE (PropertyExpression::compile (slider, "width", std::nullopt).getReference()->hasInputs());
     EXPECT_NEAR (static_cast<double> (evaluate (slider, "pi")), MathConstants<double>::pi, 1.0e-6);
-    EXPECT_TRUE (error (slider, "round").contains ("ambiguous"));
+    EXPECT_TRUE (error (slider, "round").contains ("StrokeCap.round"));
     EXPECT_FALSE (error (slider, "none").isEmpty());
     EXPECT_TRUE (VariantConverter<AffineTransform>::fromVar (evaluate (slider, "none", Type::transform)).isIdentity());
     EXPECT_TRUE (error (slider, "truthy").contains ("truthy"));

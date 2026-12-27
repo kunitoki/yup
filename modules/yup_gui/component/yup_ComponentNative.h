@@ -32,7 +32,12 @@ class Component;
 enum class FocusChangeType
 {
     focusChangedByMouseClick, /**< The focus moved because the user clicked on a component. */
-    focusChangedDirectly      /**< The focus was moved programmatically. */
+    focusChangedDirectly,       /**< The focus was moved programmatically. */
+    focusChangedByTraversal,    /**< Sequential keyboard navigation. */
+    focusChangedByDirection,    /**< Spatial keyboard navigation. */
+    focusChangedByAccessibility, /**< An assistive technology requested keyboard focus. */
+    focusRestored,              /**< A control disappeared or a popup closed. */
+    nativeActivation            /**< The native window gained or lost keyboard focus. */
 };
 
 //==============================================================================
@@ -548,6 +553,21 @@ public:
     */
     virtual Component* getFocusedComponent() const = 0;
 
+    /** Returns true when sequential navigation should hand off to the embedding host. */
+    virtual bool isEmbedded() const { return false; }
+
+    /** Called on the message thread after the active keyboard target changes.
+        The arguments are the previous and current targets (either can be null) and the cause.
+        Accessibility exploration alone does not change keyboard focus.
+    */
+    std::function<void (WeakReference<Component>, WeakReference<Component>, FocusChangeType)> onKeyboardFocusChanged;
+
+    /** Returns the innermost visible modal boundary, or the window root. */
+    Component& getFocusBoundary() const;
+
+    /** @internal Registers or removes a modal boundary for the lifetime of a popup. */
+    void setFocusBoundary (Component& boundary, bool active);
+
     /** Gets the component the pointer's events go to: the one being pressed while a button
         or finger is down, otherwise the one under the pointer.
 
@@ -932,6 +952,7 @@ protected:
 
     /** The Component associated with this native component. */
     Component& component;
+    std::vector<WeakReference<Component>> focusBoundaries;
     /** The configuration flags for this native component. */
     Flags flags;
     EdgeSpacing<int> frameMargins;

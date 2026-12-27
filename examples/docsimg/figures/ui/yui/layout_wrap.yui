@@ -1,6 +1,6 @@
 // size: 400 160
 FlexBox {
-    wrap: wrap;
+    wrap: FlexWrap.wrap;
     gap: 6;
 
     repeat i in 0 .. 10 {

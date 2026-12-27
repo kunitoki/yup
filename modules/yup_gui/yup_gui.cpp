@@ -135,6 +135,7 @@
 #include "component/yup_ComponentTypeRegistry.cpp"
 #include "component/yup_ComponentInputSignals.cpp"
 #include "component/yup_Component.cpp"
+#include "keyboard/yup_FocusTraversal.cpp"
 #include "component/yup_FrameAttachment.cpp"
 #include "mouse/yup_PointerSimulator.cpp"
 #include "effects/yup_ComponentEffect.cpp"

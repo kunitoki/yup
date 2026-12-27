@@ -2638,15 +2638,15 @@ private:
             defaults.push_back ({ Expression::output ("_reference", defaultReference), path, element });
 
         // A marker follows the direction of the path unless it is given an angle
-        if (const auto orient = element.getProperty ("orient").toString().trim(); orient == "autoStartReverse")
+        if (const auto orient = element.getProperty ("orient").toString().trim(); orient == "MarkerOrientation.autoStartReverse")
             node->reversesStart = true;
-        else if (orient.isNotEmpty() && orient != "auto")
+        else if (orient.isNotEmpty() && orient != "MarkerOrientation.auto")
             properties = &angled;
 
-        if (const auto units = element.getProperty ("units").toString().trim(); units == "userSpace")
+        if (const auto units = element.getProperty ("units").toString().trim(); units == "MarkerUnits.userSpace")
             node->scalesWithStrokeWidth = false;
-        else if (units.isNotEmpty() && units != "strokeWidth")
-            fail (path + ".units: expected 'strokeWidth' or 'userSpace'", element, "units");
+        else if (units.isNotEmpty() && units != "MarkerUnits.strokeWidth")
+            fail (path + ".units: expected 'MarkerUnits.strokeWidth' or 'MarkerUnits.userSpace'", element, "units");
 
         // A marker is evaluated for every shape it is drawn on, and what it holds for the bounds it is given there.
         // What it reads is told to what is painted with it, wherever that is
@@ -2794,9 +2794,11 @@ private:
             if (! element.hasProperty (property))
                 return fallback;
 
-            const int index = choices.indexOf (element.getProperty (property).toString().trim());
+            const auto prefix = PropertyExpression::getDrawingEnumPrefix (property.toString());
+            const auto literal = element.getProperty (property).toString().trim();
+            const int index = literal.startsWith (prefix) ? choices.indexOf (literal.substring (prefix.length())) : -1;
             if (index < 0)
-                fail (path + "." + property.toString() + ": expected " + choices.joinIntoString (", "), element, property);
+                fail (path + "." + property.toString() + ": expected " + prefix + choices.joinIntoString (", " + prefix), element, property);
 
             return index;
         };
@@ -3255,17 +3257,15 @@ private:
         {
             const auto length = element.hasProperty ("maxLength") ? Expression::symbol ("_maxLength") : Expression (-1.0f);
             const auto width = element.hasProperty ("maxWidth") ? Expression::symbol ("_maxWidth") : Expression (-1.0f);
-            const auto marker = Expression::symbol (element.hasProperty ("ellipsis") ? "_ellipsis" : "_ellipsisNone");
+            const auto marker = Expression::symbol (element.hasProperty ("ellipsis") ? "_ellipsis" : "TextEllipsis.none");
             const auto shortened = Expression::call ("_shortenText", { Expression::symbol ("_sourceText"), length, width, marker, font, spacing });
             own.push_back ({ Expression::let ("_text", shortened), path + ".text", element, "text" });
         }
 
         if (needsAnchoredBounds)
         {
-            static const StringArray anchorNames { "start", "middle", "end" };
-            static const std::vector<Expression> anchors { Expression::symbol ("textAnchor.start"), Expression::symbol ("textAnchor.middle"), Expression::symbol ("textAnchor.end") };
             static const auto textBounds = parseStatic ("_font.textBounds (_text, _anchor, _textAnchor, _letterSpacing)");
-            const auto anchor = find ("labelTextAnchor", anchors.front()).withReplacedSymbols (anchorNames, anchors);
+            const auto anchor = find ("labelTextAnchor", Expression::symbol ("TextAnchor.start"));
             const std::vector<Expression> values { font, anchor, spacing };
             const auto bounds = textBounds.withReplacedSymbols ({ "_font", "_textAnchor", "_letterSpacing" }, values);
             own.push_back ({ Expression::let (objectBoundsSymbol, bounds), path, element });
@@ -3338,13 +3338,6 @@ private:
             if (isText && (property == "maxLength" || property == "maxWidth" || property == "ellipsis"))
             {
                 auto value = parseValue (element, propId, path, scope);
-                if (property == "ellipsis")
-                {
-                    static const std::vector<Expression> modes { Expression::symbol ("_ellipsisNone"), Expression::symbol ("_ellipsisStart"),
-                                                                 Expression::symbol ("_ellipsisMiddle"), Expression::symbol ("_ellipsisEnd") };
-                    value.expression = value.expression.withReplacedSymbols ({ "none", "start", "middle", "end" }, modes);
-                }
-
                 const auto checked = Expression::call (property == "ellipsis" ? "_textEllipsis" : "_textLimit", { value.expression });
                 own.push_back ({ Expression::let ("_" + property, checked), path + "." + property, element, propId });
                 uses.add (value.uses);
@@ -3601,6 +3594,7 @@ struct DrawingBaseContext
 {
     DrawingBaseContext()
     {
+        context.requireQualifiedEnumValues (PropertyExpression::getDrawingEnumPrefix);
         ExpressionDrawing::declareOutputs (context);
         DrawingScope::addExpressionArrayTypes (context);
         bounds = context.addInput<Rectangle<float>> ("bounds");
@@ -3619,11 +3613,11 @@ struct DrawingBaseContext
         context.declareOutput<Point<float>> ("_reference");
         context.declareOutput<float> ("_angle");
         context.declareOutput<Color> ("_color");
-        context.addEnum<DrawingEllipsis> ("_drawingEllipsis", {
-            { "_ellipsisNone", DrawingEllipsis::none },
-            { "_ellipsisStart", DrawingEllipsis::start },
-            { "_ellipsisMiddle", DrawingEllipsis::middle },
-            { "_ellipsisEnd", DrawingEllipsis::end },
+        context.addEnum<DrawingEllipsis> ("ellipsis", {
+            { "none", DrawingEllipsis::none },
+            { "start", DrawingEllipsis::start },
+            { "middle", DrawingEllipsis::middle },
+            { "end", DrawingEllipsis::end },
         });
         context.addFunction ("_textEllipsis", [] (DrawingEllipsis mode) { return mode; });
         // Reserve -1 for omitted limits.

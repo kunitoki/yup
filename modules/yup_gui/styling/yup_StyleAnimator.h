@@ -38,7 +38,7 @@ namespace yup
     @code
     .knob { bezelSize: 0.8; transition: bezelSize 150ms easeOut; }
     .knob:pressed { bezelSize: 0.7; }
-    .alert { animation: pulse 1s easeInOut infinite alternate; }
+    .alert { animation: pulse 1s easeInOut infinite AnimationDirection.alternate; }
     @keyframes pulse { from { glow: 0; } to { glow: 8; } }
     @endcode
 
@@ -153,11 +153,11 @@ public:
     /** Parses the text of an `animation:` declaration.
 
         Besides the times and easings of transitions, an entry takes an iteration count (a
-        number or `infinite`), a direction (`normal`, `reverse`, `alternate`,
-        `alternateReverse`) and a fill mode (`none`, `forwards`, `backwards`, `both`).
+        number or `infinite`), a direction (`AnimationDirection.normal`, `AnimationDirection.reverse`, `AnimationDirection.alternate`,
+        `AnimationDirection.alternateReverse`) and a fill mode (`AnimationFillMode.none`, `AnimationFillMode.forwards`, `AnimationFillMode.backwards`, `AnimationFillMode.both`).
         `none` alone declares no animation.
 
-        @param text The declaration value, like `pulse 1s easeInOut infinite alternate`.
+        @param text The declaration value, like `pulse 1s easeInOut infinite AnimationDirection.alternate`.
 
         @returns The entries, or the first error.
     */

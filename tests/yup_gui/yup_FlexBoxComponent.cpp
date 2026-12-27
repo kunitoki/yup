@@ -168,7 +168,7 @@ TEST_F (FlexBoxComponentTests, ColumnDirectionCanBeOverriddenByStyleSheet)
     EXPECT_EQ (column.getDirection(), FlexBox::Direction::column);
     EXPECT_EQ (second.getBounds(), Rectangle<float> (0.0f, 20.0f, 100.0f, 20.0f));
 
-    auto parsed = YuiParser::parseStyleSheet ("style { Column { direction: row; } }");
+    auto parsed = YuiParser::parseStyleSheet ("style { Column { direction: FlexDirection.row; } }");
     ASSERT_TRUE (parsed.wasOk()) << parsed.getErrorMessage();
     column.setStyleSheet (parsed.getReference());
     column.getStyleContext()->restyleNow();

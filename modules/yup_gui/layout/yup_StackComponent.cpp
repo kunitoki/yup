@@ -42,8 +42,8 @@ const ComponentTypeInfo& StackComponent::getClassTypeInfo()
     using LayoutEffect = ComponentProperty::LayoutEffect;
 
     static const auto info = ComponentTypeBuilder<StackComponent> (Identifier ("Stack"), LayoutComponent::getClassTypeInfo())
-                                 .layoutProperty (Properties::justifyId, Type::enumeration, stackAlignments.names[0], LayoutEffect::own, "How the children that don't align themselves are placed horizontally.", stackAlignments.names)
-                                 .layoutProperty (Properties::alignId, Type::enumeration, stackAlignments.names[0], LayoutEffect::own, "How the children that don't align themselves are placed vertically.", stackAlignments.names)
+                                 .layoutProperty (Properties::justifyId, Type::enumeration, stackAlignments.names[0], LayoutEffect::own, "How the children that don't align themselves are placed horizontally.", stackAlignments.names, "LayoutJustification")
+                                 .layoutProperty (Properties::alignId, Type::enumeration, stackAlignments.names[0], LayoutEffect::own, "How the children that don't align themselves are placed vertically.", stackAlignments.names, "LayoutAlignment")
                                  .build();
 
     return info;

@@ -26,6 +26,8 @@
 
 #include <gtest/gtest.h>
 
+#include "../mocks/yup_gui.h"
+
 using namespace yup;
 
 namespace yup
@@ -485,6 +487,17 @@ protected:
         return counter.numPaths;
     }
 
+    void expectFocusOutline (Component& component)
+    {
+        ComponentTestHelper<Component>::attachMockNative (component);
+        const auto unfocused = countPaths (component);
+        EXPECT_GT (unfocused, 0);
+        component.takeKeyboardFocus();
+        EXPECT_GT (countPaths (component), unfocused);
+        component.leaveKeyboardFocus();
+        EXPECT_EQ (countPaths (component), unfocused);
+    }
+
     static std::vector<MidiKeyboardComponent::ScrollButton*> findScrollButtons (const MidiKeyboardComponent& keyboard)
     {
         std::vector<MidiKeyboardComponent::ScrollButton*> buttons;
@@ -502,6 +515,13 @@ protected:
     std::unique_ptr<GraphicsContext> context;
 };
 
+TEST_F (ThemeVersion1PaintTests, PaintsSwitchFocusOutline)
+{
+    SwitchButton button;
+    button.setBounds (0.0f, 0.0f, 56.0f, 28.0f);
+    expectFocusOutline (button);
+}
+
 TEST_F (ThemeVersion1PaintTests, PaintsEverySliderType)
 {
     for (const auto type : { Slider::LinearHorizontal, Slider::LinearVertical, Slider::LinearBarHorizontal, Slider::LinearBarVertical, Slider::Rotary, Slider::RotaryHorizontalDrag, Slider::RotaryVerticalDrag, Slider::IncDecButtons, Slider::TwoValueHorizontal, Slider::TwoValueVertical })
@@ -511,7 +531,8 @@ TEST_F (ThemeVersion1PaintTests, PaintsEverySliderType)
         slider.setValue (4.0, NotificationType::dontSendNotification);
         slider.setBounds (0.0f, 0.0f, 120.0f, 120.0f);
 
-        EXPECT_GT (countPaths (slider), 0) << static_cast<int> (type);
+        SCOPED_TRACE (static_cast<int> (type));
+        expectFocusOutline (slider);
     }
 }
 

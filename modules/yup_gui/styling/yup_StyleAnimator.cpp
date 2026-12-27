@@ -114,17 +114,17 @@ bool parseAnimationKeyword (StyleAnimator::Direction& direction,
                             String& kind)
 {
     static const std::pair<const char*, StyleAnimator::Direction> directions[] = {
-        { "normal", StyleAnimator::Direction::normal },
-        { "reverse", StyleAnimator::Direction::reverse },
-        { "alternate", StyleAnimator::Direction::alternate },
-        { "alternateReverse", StyleAnimator::Direction::alternateReverse }
+        { "AnimationDirection.normal", StyleAnimator::Direction::normal },
+        { "AnimationDirection.reverse", StyleAnimator::Direction::reverse },
+        { "AnimationDirection.alternate", StyleAnimator::Direction::alternate },
+        { "AnimationDirection.alternateReverse", StyleAnimator::Direction::alternateReverse }
     };
 
     static const std::pair<const char*, StyleAnimator::FillMode> fillModes[] = {
-        { "none", StyleAnimator::FillMode::none },
-        { "forwards", StyleAnimator::FillMode::forwards },
-        { "backwards", StyleAnimator::FillMode::backwards },
-        { "both", StyleAnimator::FillMode::both }
+        { "AnimationFillMode.none", StyleAnimator::FillMode::none },
+        { "AnimationFillMode.forwards", StyleAnimator::FillMode::forwards },
+        { "AnimationFillMode.backwards", StyleAnimator::FillMode::backwards },
+        { "AnimationFillMode.both", StyleAnimator::FillMode::both }
     };
 
     if (token == "infinite")

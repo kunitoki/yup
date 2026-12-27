@@ -44,7 +44,11 @@ std::optional<MouseCursor::Type> findStyleCursor (const String& name)
         { "resizeAll", MouseCursor::ResizeAll }
     };
 
-    return detail::findNamed (cursors, name);
+    const auto prefix = PropertyExpression::getDrawingEnumPrefix ("cursor");
+    if (! name.startsWith (prefix))
+        return std::nullopt;
+
+    return detail::findNamed (cursors, name.substring (prefix.length()));
 }
 
 bool isExpressionInfixOperator (const String& token)
@@ -137,7 +141,7 @@ void parseRuleDeclarationValue (StyleSheet::Declaration& declaration)
     else if (declaration.name == cursorId)
     {
         declaration.kind = Kind::cursor;
-        declaration.parsedName = declaration.value.unquoted().trim();
+        declaration.parsedName = declaration.value.trim();
         declaration.cursor = findStyleCursor (declaration.parsedName);
 
         if (declaration.parsedName.isNotEmpty() && ! declaration.cursor.has_value())
@@ -325,9 +329,11 @@ std::optional<DataTreeDiagnostic> readPalette (const DataTree& element, StyleShe
     if (colors.isEmpty())
         return DataTreeDiagnostic { .message = "The palette '" + name + "' needs colors", .element = element };
 
-    const auto mode = element.getProperty ("mode").toString().trim() == "light"
-                        ? ThemePalette::Mode::light
-                        : ThemePalette::Mode::dark;
+    const auto modeName = element.getProperty ("mode").toString().trim();
+    if (modeName.isNotEmpty() && modeName != "PaletteMode.light" && modeName != "PaletteMode.dark")
+        return DataTreeDiagnostic { .message = "Expected PaletteMode.light or PaletteMode.dark", .element = element, .property = "mode" };
+
+    const auto mode = modeName == "PaletteMode.light" ? ThemePalette::Mode::light : ThemePalette::Mode::dark;
 
     auto palette = ThemePalette::fromString (colors, mode);
 

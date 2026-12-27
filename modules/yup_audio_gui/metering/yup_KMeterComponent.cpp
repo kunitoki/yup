@@ -112,7 +112,7 @@ const ComponentTypeInfo& KMeterComponent::getClassTypeInfo()
                                        { "linear", ScaleMapping::linear } },
                                      &M::getScaleMapping,
                                      &M::setScaleMapping,
-                                     "How the levels are placed along the meter: with the segments of the K-System, or linearly in dB.")
+                                     "How the levels are placed along the meter: with the segments of the K-System, or linearly in dB.", "MeterScale")
                                  .property ("refreshRate", &M::getRefreshRate, &M::setRefreshRate, 30, "The updates a second, from 10 to 60.")
                                  .readOnly (KMeterComponentIds::peakDb, [] (const M& m) { return m.getPeakLevel(); }, -100.0, "The peak level shown, in dB.")
                                  .readOnly (KMeterComponentIds::averageDb, [] (const M& m) { return m.getAverageLevel(); }, -100.0, "The average level shown, in dB.")

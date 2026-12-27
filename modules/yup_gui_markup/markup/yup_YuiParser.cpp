@@ -261,7 +261,8 @@ private:
 
             expect (":");
             properties.add (name);
-            transaction.setProperty (name, unquoteYuiText (parseRawValue()));
+            const auto value = parseRawValue();
+            transaction.setProperty (name, name == "mode" ? value : unquoteYuiText (value));
             mark (palette, start, name);
             expect (";");
         }

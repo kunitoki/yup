@@ -88,6 +88,9 @@ public:
     */
     static ExpressionContext createContext (const File& baseDirectory = {});
 
+    /** Returns the enum prefix used by a drawing property, including the trailing dot. */
+    static String getDrawingEnumPrefix (const String& name);
+
     /** Splits an array literal such as `[1, gain.value, [2, 3]]` into the texts of its elements.
 
         Each element is an expression of its own, and a nested literal is one element. The elements

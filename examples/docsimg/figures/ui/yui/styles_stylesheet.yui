@@ -2,7 +2,7 @@
 palette Ember { colors: "#1b1b1e #ff8800 #f2efe9"; accent: #ff9a1f; }
 
 drawing Panel {
-    rect { bounds: bounds; cornerRadius: 8; fill: palette.background; stroke: palette.outline; strokePosition: inside; }
+    rect { bounds: bounds; cornerRadius: 8; fill: palette.background; stroke: palette.outline; strokePosition: StrokePosition.inside; }
 }
 
 style {

@@ -65,7 +65,7 @@ const ComponentTypeInfo& SpectrumAnalyzerComponent::getClassTypeInfo()
                   { "lines", DisplayType::lines } },
                 &A::getDisplayType,
                 &A::setDisplayType,
-                "Whether the spectrum is drawn as a filled area or as a line.")
+                "Whether the spectrum is drawn as a filled area or as a line.", "SpectrumDisplay")
             .enumeration<LevelMode> (
                 SpectrumAnalyzerComponentIds::levelMode,
                 { { "peakDecibels", LevelMode::peakDecibels },
@@ -74,7 +74,7 @@ const ComponentTypeInfo& SpectrumAnalyzerComponent::getClassTypeInfo()
                   { "powerSpectralDensity", LevelMode::powerSpectralDensity } },
                 &A::getLevelMode,
                 &A::setLevelMode,
-                "How the levels are measured: the peak or the RMS amplitude, the power summed across each band, or the power spectral density.");
+                "How the levels are measured: the peak or the RMS amplitude, the power summed across each band, or the power spectral density.", "SpectrumLevelMode");
 
         detail::addSpectrumDisplayProperties (builder);
 

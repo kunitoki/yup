@@ -15,7 +15,7 @@ drawing Filters {
     layer { filter { morphology { radius: 2; dilate: true; } } use Mark { bounds: rect (362, 4, 56, 56); } }
     layer { filter { blur { in: sourceAlpha; deviation: 2; }
                      lighting { scale: 6; specular: true; exponent: 30; azimuth: 225deg; elevation: 50deg; result: light; }
-                     composite { in: light; in2: source; operator: atop; } }
+                     composite { in: light; in2: source; operator: CompositeOperator.atop; } }
             use Mark { bounds: rect (447, 4, 56, 56); } }
 
     text { bounds: rect (8, 68, 84, 16);   text: "none";        font: label; fill: palette.textMuted; }

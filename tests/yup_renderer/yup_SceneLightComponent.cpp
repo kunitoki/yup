@@ -30,6 +30,15 @@ class SceneLightComponentTests : public SceneDocumentTests
 {
 };
 
+TEST_F (SceneLightComponentTests, RequiresTheLightTypePrefix)
+{
+    const auto* type = SceneLightComponent::getClassTypeInfo().findProperty (Identifier ("type"));
+    ASSERT_NE (type, nullptr);
+    EXPECT_TRUE (type->getQualifiedEnumValues().contains ("LightType.point"));
+    EXPECT_EQ (type->parseEnumValue ("LightType.point"), "point");
+    EXPECT_TRUE (type->parseEnumValue ("Type.point").isEmpty());
+}
+
 TEST_F (SceneLightComponentTests, PropertiesReachTheLightNode)
 {
     YuiDocument document;
@@ -37,7 +46,7 @@ TEST_F (SceneLightComponentTests, PropertiesReachTheLightNode)
         Scene3D {
             Light3D {
                 id: lamp;
-                type: spot;
+                type: LightType.spot;
                 color: #ff8000;
                 intensity: 8;
                 range: 12;
@@ -95,7 +104,7 @@ TEST_F (SceneLightComponentTests, AChangeReachesTheLightNode)
             .dim { intensity: 0.5; color: #000000; }
         }
 
-        Scene3D { Light3D { id: lamp; type: point; intensity: 4; } })yui");
+        Scene3D { Light3D { id: lamp; type: LightType.point; intensity: 4; } })yui");
 
     auto* lamp = document.findById<SceneLightComponent> ("lamp");
     ASSERT_NE (lamp, nullptr);
@@ -131,7 +140,7 @@ TEST_F (SceneLightComponentTests, AValueALightCanNotHaveIsReportedAndNotKept)
                                                  "    id: view;\n"
                                                  "    Light3D {\n"
                                                  "        id: lamp;\n"
-                                                 "        type: spot;\n"
+                                                 "        type: LightType.spot;\n"
                                                  "        intensity: -1;\n"
                                                  "        range: -2;\n"
                                                  "        innerCone: -10deg;\n"
@@ -189,7 +198,7 @@ TEST_F (SceneLightComponentTests, AValueALightCanNotHaveIsReportedAndNotKept)
 TEST_F (SceneLightComponentTests, AnInnerConeWiderThanTheOuterOneEndsTheLightThere)
 {
     YuiDocument document;
-    load (document, "Scene3D { Light3D { id: lamp; type: spot; innerCone: 50deg; outerCone: 30deg; } }");
+    load (document, "Scene3D { Light3D { id: lamp; type: LightType.spot; innerCone: 50deg; outerCone: 30deg; } }");
 
     auto* lamp = document.findById<SceneLightComponent> ("lamp");
     ASSERT_NE (lamp, nullptr);
