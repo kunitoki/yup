@@ -1,7 +1,7 @@
 import "Controls.yui";
 
 palette Studio {
-    mode: dark;
+    mode: PaletteMode.dark;
     colors: #171e19, #c4e37d, #a8b3bf, #f1f5fa, #354b3c;
     background: #171e19;
     surface: #232f27;
@@ -34,7 +34,7 @@ Panel {
             Dial { id: follower_release; caption: "Release"; value <=> params.follower_release; reading: display.follower_release; }
         }
     }
-    Label { class: heading; preferredHeight: 22; justification: center; text: format ("SWEEP     %.0f Hz   -   %.0f Hz", params.wah_baseCutoff, params.wah_baseCutoff + params.wah_sweep); }
+    Label { class: heading; preferredHeight: 22; justification: Justification.center; text: format ("SWEEP     %.0f Hz   -   %.0f Hz", params.wah_baseCutoff, params.wah_baseCutoff + params.wah_sweep); }
     Rack {
         Bank {
             heading: "RESONANT FILTER";

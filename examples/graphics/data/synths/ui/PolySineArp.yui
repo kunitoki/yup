@@ -1,7 +1,7 @@
 import "Controls.yui";
 
 palette Studio {
-    mode: dark;
+    mode: PaletteMode.dark;
     colors: #1d172b, #d2a1ff, #a8b3bf, #f1f5fa, #48355c;
     background: #1d172b;
     surface: #2c233e;
@@ -19,7 +19,7 @@ style {
 Panel {
     product: "ROUND  /  TRIP";
     engine: "MIDI ARPEGGIATOR     +     ECHO";
-    Label { class: heading; preferredHeight: 22; justification: center; text: params.arp_mode == 0 ? "1     2     3     4     1     2     3     4" : (params.arp_mode == 1 ? "4     3     2     1     4     3     2     1" : "1     2     3     4     3     2     1     2"); }
+    Label { class: heading; preferredHeight: 22; justification: Justification.center; text: params.arp_mode == 0 ? "1     2     3     4     1     2     3     4" : (params.arp_mode == 1 ? "4     3     2     1     4     3     2     1" : "1     2     3     4     3     2     1     2"); }
     Rack {
         Bank {
             heading: "SEQUENCE";

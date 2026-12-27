@@ -1,7 +1,7 @@
 import "Controls.yui";
 
 palette Studio {
-    mode: dark;
+    mode: PaletteMode.dark;
     colors: #101c30, #8fcfff, #a8b3bf, #f1f5fa, #2c4262;
     background: #101c30;
     surface: #1a2a44;
@@ -19,7 +19,7 @@ style {
 Panel {
     product: "GLASS  /  FM";
     engine: "FOUR OPERATORS     +     SPACE";
-    Label { class: heading; preferredHeight: 22; justification: center; text: params.voices_algorithm == 0 ? "4 > 3 > 2 > 1" : (params.voices_algorithm == 1 ? "4 > 3     +     2 > 1" : (params.voices_algorithm == 2 ? "4 > ( 1   2   3 )" : "1   +   2   +   3   +   4")); }
+    Label { class: heading; preferredHeight: 22; justification: Justification.center; text: params.voices_algorithm == 0 ? "4 > 3 > 2 > 1" : (params.voices_algorithm == 1 ? "4 > 3     +     2 > 1" : (params.voices_algorithm == 2 ? "4 > ( 1   2   3 )" : "1   +   2   +   3   +   4")); }
     Rack {
         Bank {
             heading: "ROUTING";

@@ -2,7 +2,7 @@ component Dial : Slider {
     property caption: string = "";
     property reading: string = "";
 
-    sliderType: rotaryVerticalDrag;
+    sliderType: SliderType.rotaryVerticalDrag;
     dragSensitivity: 0.3;
     unboundedDrag: true;
     flexBasis: 0;
@@ -20,13 +20,13 @@ drawing Encoder {
     let face: pressed ? palette.surface : palette.surfaceRaised;
     let h: clamp (bounds.height * 0.13, 10, 15);
 
-    arc { center: c; radius: r; from: start; to: 405deg; stroke: palette.outline; strokeWidth: weight; cap: round; }
-    arc { center: c; radius: r; from: start; to: angle; stroke: light; strokeWidth: weight; cap: round; }
+    arc { center: c; radius: r; from: start; to: 405deg; stroke: palette.outline; strokeWidth: weight; cap: StrokeCap.round; }
+    arc { center: c; radius: r; from: start; to: angle; stroke: light; strokeWidth: weight; cap: StrokeCap.round; }
     circle { center: c.translated (0, 2); radius: r * 0.81; fill: #00000048; feather: 3; }
     circle { center: c; radius: r * 0.81;
              fillGradient: linearGradient (face.brighter (0.08), c.translated (0, -r), face, c.translated (0, r));
              stroke: hovered ? light : palette.outline; strokeWidth: 1; }
-    line { from: polar (c, r * 0.41, angle); to: polar (c, r * 0.73, angle); stroke: ink; strokeWidth: weight; cap: round; }
+    line { from: polar (c, r * 0.41, angle); to: polar (c, r * 0.73, angle); stroke: ink; strokeWidth: weight; cap: StrokeCap.round; }
     text { bounds: rect (bounds.x, max (bounds.y, c.y - r - 26), bounds.width, 17); text: caption; font: defaultFont.withHeight (h); fill: ink; }
     text { bounds: rect (bounds.x, c.y + r + 1, bounds.width, 17); text: reading; font: defaultFont.withHeight (h); fill: light; }
 }
@@ -34,7 +34,7 @@ drawing Encoder {
 component Strip : Slider {
     property caption: string = "";
     property reading: string = "";
-    sliderType: linearVertical;
+    sliderType: SliderType.linearVertical;
     flexBasis: 0;
     flexGrow: 1;
 }
@@ -45,8 +45,8 @@ drawing Channel {
     let high: bounds.y + 25;
     let y: lerp (low, high, normalized);
     let fontSize: clamp (bounds.height * 0.13, 10, 15);
-    line { from: point (x, low); to: point (x, high); stroke: palette.background; strokeWidth: 8; cap: round; }
-    line { from: point (x, low); to: point (x, y); stroke: palette.accent; strokeWidth: 4; cap: round; }
+    line { from: point (x, low); to: point (x, high); stroke: palette.background; strokeWidth: 8; cap: StrokeCap.round; }
+    line { from: point (x, low); to: point (x, y); stroke: palette.accent; strokeWidth: 4; cap: StrokeCap.round; }
     repeat i in 0 .. 11 {
         let tick: lerp (low, high, i / 10.0);
         line { from: point (x + 10, tick); to: point (x + (i % 5 == 0 ? 20 : 15), tick); stroke: palette.textMuted; strokeWidth: 1; }
@@ -63,7 +63,7 @@ component Bank : Column {
     flexBasis: 0;
     padding: 6;
     gap: 2;
-    Label { class: heading; text: root.heading; preferredHeight: 17; justification: center; textHeightProportion: 0.78; }
+    Label { class: heading; text: root.heading; preferredHeight: 17; justification: Justification.center; textHeightProportion: 0.78; }
     Row { flexGrow: 1; gap: 3; children; }
 }
 
@@ -81,7 +81,7 @@ component Panel : Column {
     Row {
         preferredHeight: 24;
         Label { class: product; text: root.product; flexGrow: 1; textHeightProportion: 0.87; }
-        Label { class: detail; text: root.engine; flexGrow: 1; justification: right; textHeightProportion: 0.59; }
+        Label { class: detail; text: root.engine; flexGrow: 1; justification: Justification.centerRight; textHeightProportion: 0.59; }
     }
     children;
 }
@@ -110,8 +110,8 @@ drawing Envelope {
 style {
     Panel { shadow: 0 0 palette.background; }
     Bank { cornerRadius: 9; shadow: 0 0 palette.surface, 0 2 6 #00000022; }
-    Dial { drawing: Encoder; cursor: resizeUpDown; }
-    Strip { drawing: Channel; cursor: resizeUpDown; }
+    Dial { drawing: Encoder; cursor: MouseCursor.resizeUpDown; }
+    Strip { drawing: Channel; cursor: MouseCursor.resizeUpDown; }
     Contour { drawing: Envelope; }
     .heading { textFillColor: palette.accent; }
     .product { textFillColor: palette.text; }

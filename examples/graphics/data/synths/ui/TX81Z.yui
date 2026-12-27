@@ -1,7 +1,7 @@
 import "Controls.yui";
 
 palette Studio {
-    mode: dark;
+    mode: PaletteMode.dark;
     colors: #111921, #7bfad4, #a8b3bf, #f1f5fa, #304659;
     background: #111921;
     surface: #1b2936;
@@ -25,7 +25,7 @@ Panel {
             id: globalPage;
             title: "Global";
             gap: 8;
-            Label { class: heading; preferredHeight: 22; justification: center; text: params.voices_algorithmParam < 4.5 ? "CARRIER   1" : (params.voices_algorithmParam < 5.5 ? "CARRIERS   1 + 3" : (params.voices_algorithmParam < 7.5 ? "CARRIERS   1 + 2 + 3" : "CARRIERS   1 + 2 + 3 + 4")); }
+            Label { class: heading; preferredHeight: 22; justification: Justification.center; text: params.voices_algorithmParam < 4.5 ? "CARRIER   1" : (params.voices_algorithmParam < 5.5 ? "CARRIERS   1 + 3" : (params.voices_algorithmParam < 7.5 ? "CARRIERS   1 + 2 + 3" : "CARRIERS   1 + 2 + 3 + 4")); }
             Rack {
                 Bank {
                     heading: "ALGORITHM";

@@ -1,7 +1,7 @@
 import "Controls.yui";
 
 palette Studio {
-    mode: dark;
+    mode: PaletteMode.dark;
     colors: #17191d, #ff826c, #a8b3bf, #f1f5fa, #343f4b;
     background: #17191d;
     surface: #222831;

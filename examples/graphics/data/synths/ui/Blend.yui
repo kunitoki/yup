@@ -22,7 +22,7 @@
 import "Controls.yui";
 
 palette Studio {
-    mode: dark;
+    mode: PaletteMode.dark;
     colors: #161a24, #90ccff, #a8b3bf, #f1f5fa, #344361;
     background: #161a24;
     surface: #212b40;
@@ -46,5 +46,5 @@ Panel {
             Dial { id: voices_blend; caption: "Pulse Mix"; value <=> params.voices_blend; reading: display.voices_blend; }
         }
     }
-    Label { class: heading; preferredHeight: 22; justification: center; text: format ("SAW   %.0f%%     /     PULSE   %.0f%%", 100 * (1 - params.voices_blend), 100 * params.voices_blend); }
+    Label { class: heading; preferredHeight: 22; justification: Justification.center; text: format ("SAW   %.0f%%     /     PULSE   %.0f%%", 100 * (1 - params.voices_blend), 100 * params.voices_blend); }
 }
