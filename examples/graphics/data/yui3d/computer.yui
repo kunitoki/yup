@@ -34,7 +34,7 @@ component Strip : Row {
 
     Label  { text: root.label; preferredWidth: 86; textHeightProportion: 0.4; }
     Slider { id: slider; flexGrow: 1; }
-    Label  { text: format ("%.0f", slider.value * 100); preferredWidth: 46; justification: centerRight; textHeightProportion: 0.4; }
+    Label  { text: format ("%.0f", slider.value * 100); preferredWidth: 46; justification: Justification.centerRight; textHeightProportion: 0.4; }
 }
 
 style {
@@ -46,7 +46,7 @@ style {
     .display { palette: Display; drawing: Glass; Slider.trackWidth: 8; Slider.thumbSize: 26; }
 
     // The camera pulls back and returns: keyframes move it, and its `lookAt` keeps it aimed at the set
-    .camera { position: [3.3, 2.9, 5.2]; animation: drift 18s easeInOut infinite alternate; }
+    .camera { position: [3.3, 2.9, 5.2]; animation: drift 18s easeInOut infinite AnimationDirection.alternate; }
 
     @keyframes drift {
         from { position: [3.3, 2.9, 5.2]; }
@@ -54,22 +54,22 @@ style {
     }
 
     // A control grows under the pointer, and more while it is dragged
-    .control         { cursor: hand; scale: 1; opacity: 1; transition: scale 120ms easeOut, opacity 200ms easeOut; }
+    .control         { cursor: MouseCursor.hand; scale: 1; opacity: 1; transition: scale 120ms easeOut, opacity 200ms easeOut; }
     .control:hover   { scale: 1.12; }
     .control:pressed { scale: 1.25; }
 
     // Switched off, it fades with the materials the model gave it, and stays where it is
-    .control:disabled { cursor: default; scale: 1; opacity: 0.35; }
+    .control:disabled { cursor: MouseCursor.default; scale: 1; opacity: 0.35; }
 
     // A pad glows under the pointer and flashes when it is pressed: the rules restyle its material
-    .pad                      { cursor: hand; }
+    .pad                      { cursor: MouseCursor.hand; }
     .pad > Material3D         { emissiveStrength: 0; transition: emissiveStrength 260ms easeOut; }
     .pad:hover > Material3D   { emissiveStrength: 0.7; }
     .pad:pressed > Material3D { emissiveStrength: 5; transition: emissiveStrength 30ms; }
 }
 
 Scene3D {
-    background: #101116; ambient: #2a3040; toneMapping: aces;
+    background: #101116; ambient: #2a3040; toneMapping: ToneMapping.aces;
 
     // KnobA swings the camera around the set, from the front to the right side: the camera stands in a node,
     // and the node turns
@@ -81,11 +81,11 @@ Scene3D {
 
     // KnobB dims the key light, the one casting the shadows of the room. A blue light behind keeps the edges
     Light3D {
-        type: directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: key.value * 3; radius: 0.015;
+        type: LightType.directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: key.value * 3; radius: 0.015;
         castsShadows: true;
     }
 
-    Light3D { type: point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
+    Light3D { type: LightType.point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
 
     // FaderC turns the color of the ring: a material inside a node bound to a part replaces the one it had
     Model3D {
@@ -113,7 +113,7 @@ Scene3D {
 
         // What is written inside a node is shown on its mesh and used there: these sliders are those of the panel
         Node3D {
-            node: "Screen"; surface: emissive;
+            node: "Screen"; surface: SurfaceSlot.emissive;
 
             Column {
                 class: display; width: 416; height: 260; padding: "16 22"; gap: 6;
@@ -157,7 +157,7 @@ Scene3D {
             node: "LampHead"; morphWeights: [shade.value];
 
             Light3D {
-                type: spot; color: #ffd9a8; intensity: lamp.value * 55; range: 9;
+                type: LightType.spot; color: #ffd9a8; intensity: lamp.value * 55; range: 9;
                 innerCone: 16deg + shade.value * 12deg; outerCone: 36deg + shade.value * 16deg; castsShadows: true;
             }
         }
@@ -183,9 +183,9 @@ Scene3D {
     Row {
         class: panel; x: 12; y: parent.height - 80; width: parent.width - 24; height: 68; padding: "8 14"; gap: 12;
 
-        ToggleButton { id: lid; text: "Lid"; checked: true; preferredWidth: 50; preferredHeight: 32; alignSelf: center; }
-        ToggleButton { id: sway; text: "Sway"; checked: true; preferredWidth: 56; preferredHeight: 32; alignSelf: center; }
-        ToggleButton { id: power; text: "Power"; checked: true; preferredWidth: 62; preferredHeight: 32; alignSelf: center; }
+        ToggleButton { id: lid; text: "Lid"; checked: true; preferredWidth: 50; preferredHeight: 32; alignSelf: ItemAlignment.center; }
+        ToggleButton { id: sway; text: "Sway"; checked: true; preferredWidth: 56; preferredHeight: 32; alignSelf: ItemAlignment.center; }
+        ToggleButton { id: power; text: "Power"; checked: true; preferredWidth: 62; preferredHeight: 32; alignSelf: ItemAlignment.center; }
 
         Column { flexGrow: 1; gap: 2; Label { class: caption; text: "Lamp"; }  Slider { id: lamp; value: 0.6; flexGrow: 1; } }
         Column { flexGrow: 1; gap: 2; Label { class: caption; text: "Shade"; } Slider { id: shade; value: 0.3; flexGrow: 1; } }
@@ -194,15 +194,15 @@ Scene3D {
         Column {
             preferredWidth: 46; gap: 2;
 
-            Label  { class: caption; text: "Orbit"; justification: center; }
-            Slider { id: orbit; sliderType: rotaryVerticalDrag; value: 0.25; flexGrow: 1; }
+            Label  { class: caption; text: "Orbit"; justification: Justification.center; }
+            Slider { id: orbit; sliderType: SliderType.rotaryVerticalDrag; value: 0.25; flexGrow: 1; }
         }
 
         Column {
             preferredWidth: 46; gap: 2;
 
-            Label  { class: caption; text: "Key"; justification: center; }
-            Slider { id: key; sliderType: rotaryVerticalDrag; value: 0.6; flexGrow: 1; }
+            Label  { class: caption; text: "Key"; justification: Justification.center; }
+            Slider { id: key; sliderType: SliderType.rotaryVerticalDrag; value: 0.6; flexGrow: 1; }
         }
     }
 }

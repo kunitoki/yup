@@ -61,14 +61,14 @@ const ComponentTypeInfo& CartesianPlane::getClassTypeInfo()
                                        { "logarithmic", AxisScaleType::logarithmic } },
                                      &C::getXScaleType,
                                      &C::setXScaleType,
-                                     "How the values are placed along the x axis. It is logarithmic for a range above zero only.")
+                                     "How the values are placed along the x axis. It is logarithmic for a range above zero only.", "AxisScale")
                                  .enumeration<AxisScaleType> (
                                      "yScaleType",
                                      { { "linear", AxisScaleType::linear },
                                        { "logarithmic", AxisScaleType::logarithmic } },
                                      &C::getYScaleType,
                                      &C::setYScaleType,
-                                     "How the values are placed along the y axis. It is logarithmic for a range above zero only.")
+                                     "How the values are placed along the y axis. It is logarithmic for a range above zero only.", "AxisScale")
                                  .property ("legendVisible", &C::isLegendVisible, &C::setLegendVisible, true, "Whether the legend naming the signals is shown.")
                                  .property ("legendPosition", &C::getLegendPosition, &C::setLegendPosition, Point<float> (0.8f, 0.1f), "Where the legend is, as a fraction of the plot area.")
                                  .styleableProperty ("legendBackgroundColor", &C::getLegendBackgroundColor, &C::setLegendBackgroundColor, Color (0x80000000), "The color behind the legend.")

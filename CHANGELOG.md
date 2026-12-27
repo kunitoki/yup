@@ -10,12 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Core
 
+- **Behavior change**: Expressions reserve `pi`, `tau`, `inf`, `nan`, `inff` and `nanf`. Use qualified names such as `model.pi` for data with those names.
 - Fixed `yup_ai` streaming requests, repeated or missing text, and incomplete streams reporting success. Imported MCP tools now report disconnection after client destruction, and handler exceptions no longer stop the server.
 - Fixed `JavascriptEngine` interruption from another thread, integer overflow, shift and operator precedence, repeated assignment side effects and incorrect array and string method defaults.
 - Fixed `yup_simd` losing precision at affine batch boundaries, raising spurious division exceptions in partial registers and returning incorrect correlation, RMS, magnitude or mid/side values for extreme inputs.
 - Fixed `YAML` converting identifiers such as `_123` to numbers, rejecting flow anchors and misreading comments around nested values and aliases.
 - Fixed `DataTree` rollback on move assignment after failed validation and undo of overlapping property edits. `UndoManager` now skips failed steps on subsequent undo and redo, and keeps the latest name for an empty step.
-- **Behavior change**: Expressions reserve `pi`, `tau`, `inf`, `nan`, `inff` and `nanf`. Use qualified names such as `model.pi` for data with those names.
 - Fixed `Expression::toString()` changing explicit member reads, the minimum integer and non-finite numbers on reparse. Expressions now accept comments before assignment, zero-padded integers and modulo before array literals.
 - Fixed expression interpolation at extreme values, independent row-index bindings and alignment of custom types. `ExpressionProgramBuilder::build()` now rejects open scopes.
 - Added `ChildProcess::Options` for low-priority launches and working directories, and `readAvailableOutput()` for non-blocking output polling.
@@ -39,19 +39,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Graphics
 
+- **Breaking**: `yup_image_formats` provides image I/O without graphics. C++ and Python readers return `ReadResult` with pixels and optional metadata instead of `Image`. Pass these separately to `writeImage()` or `Image::fromPixelData()`.
+- **Breaking**: Link `yup::yup_artboard` for direct `.riv` loading. The `rive` module alone no longer enables layout or scripting or pulls in Yoga, Luau and libhydrogen.
 - Fixed scene asset callbacks continuing after document teardown or model replacement, and reverse looping clips starting on the wrong pose.
 - Fixed animation exports ignoring the in-point, GIF timing and replacement, missed loop callbacks, ping-pong overshoot and completion, and progress exceeding 100%.
-- **Breaking**: `yup_image_formats` provides image I/O without graphics. C++ and Python readers return `ReadResult` with pixels and optional metadata instead of `Image`. Pass these separately to `writeImage()` or `Image::fromPixelData()`.
 - Fixed live render and compute passes losing their frame on moves. Passes without draws now honor secondary color clears, stencil clears and multisample resolves.
 - Fixed shader cache keys confusing separators in paths and defines with option boundaries. Shader bundles now reject duplicate stages at compile time, handle short reads and preserve existing files on failed saves.
 - Fixed `ShaderCache` reusing the wrong shader when reordering include paths changed which header was selected.
 - Fixed `Graphics::SavedState` losing restores on move assignment or popping an unsaved state when constructed directly. Fixed singular clip queries, empty fitted draws, invalid layer sizes and false success from `commitToImage()`.
 - Fixed recursive `Scene` destruction callbacks releasing entities twice and attachment callbacks invalidating node references.
-- **Breaking**: Link `yup::yup_artboard` for direct `.riv` loading. The `rive` module alone no longer enables layout or scripting or pulls in Yoga, Luau and libhydrogen.
 - The YDSP demo pairs 13 instruments and effects with individual YUI panels and adds a Fast Math switch to the editor.
 
 ### UI
 
+- **Breaking**: YUI requires unquoted enum literals with the full enum name, e.g. `type: LightType.point;`, `mode: PaletteMode.dark;`, `cap: StrokeCap.round;` and `panel.moveFocus (FocusMove.first)`.
+- **Breaking**: YUI models files now use native DataTree JSON or YAML. Generate one with `yup_yui_tool init-models` or **YUI: Initialize Models** in VS Code.
+- Tab and Shift+Tab navigate controls in visual or explicit order. C++ and `.yui` support nested focus groups and optional arrow navigation. A focused `ComboBox` accepts Up and Down to select items and Space or Return to open its menu.
 - Fixed dangling `CodeDocument` references in shared undo history and tokenizers, stale editor state after switching documents, read-only undo shortcuts and partial UTF-8 regex captures.
 - Fixed stepper readouts for fractional range starts and large whole values.
 - Fixed file chooser save names, overwrite prompts, iOS staging, Android reopening and partial web imports. Requesting the unsupported non-native browser now cancels instead of opening a native dialog.
@@ -61,7 +64,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed `Component` callbacks accessing deleted parents or children, skipping siblings during enablement changes and losing captures in synchronous change notifications.
 - Fixed decorated windows drifting on bounds restore and overlapping desktop windows competing for the mouse cursor.
 - `yup_add_yui_resources` can `PRECOMPILE` `.yui` files and their imports into binary DataTrees for faster loading.
-- **Breaking**: YUI models files now use native DataTree JSON or YAML. Generate one with `yup_yui_tool init-models` or **YUI: Initialize Models** in VS Code.
 - YUI state machines drive styles and animations from model values, and `PageSlot` opens runtime `.yui` panels with Back history.
 - YUI drawing `text` supports `maxLength`, `maxWidth` and ellipses at the start, middle or end.
 - The YUI extension imports SVG files or clipboard text as editable drawings and reusable components. Embedded images can stay inline or be saved as assets. SVG image patterns now scale to the shapes they fill.
@@ -83,6 +85,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### DSP
 
+- **Breaking**: YDSP rejects patches whose mistakes it used to ignore. Rename streams, parameters and states named like a built-in constant, such as `e` or `voiceIndex`. Return a value of the declared type on every path of a function. Call functions that use `'`, `mem`, `@` or `smooth` only from the per-sample body, outside loops. Give a declared node its overrides in the declaration, not in `process =`. Remove event connections between the nodes of a voice bank and inline delays on parameter connections.
+- **Behavior change**: YDSP functions without a declared type always return `float`, so `f() / 2` is never an integer division. Graphs compensate and report the latency of processors used inline in `process =`.
+- **Behavior change**: with `fastMath`, YDSP fuses `a * b + c` only on targets that have a fused multiply-add. WebAssembly, x86-64 without FMA and `.ydsb` bundles now round the product and the sum separately, and run faster.
+- **Behavior change**: with `fastMath` off, YDSP also leaves products with a constant zero gain out of sums. This speeds up decoders, and an infinity or NaN in such an input no longer reaches the output through them.
 - `FFTProcessor` now supports power-of-two transforms up to 1,048,576 samples.
 - YDSP: import built-in `std.*` modules for math, synthesis, MIDI and convolution without copying example files or editing project manifests.
 - YDSP: retain explicitly marked scalar and array state across compatible hot reloads in the player, graphics editor and embedded hosts.
@@ -96,10 +102,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - YDSP: C11 generation accepts `optimizationTier`. The `aggressive` tier can pack independent multi-state sections and history shifts in large banks for JIT and C11.
 - YDSP: filter cascades run four stages at once, loops over `array[i + N]` and `?:` expressions that only shape an output vectorize, and `float` phasors wrapped with `fmod` skip the library call. Under `fastMath`, powers stay within a few float32 steps, and the fixed gains of mixers and decoders are combined, which can change the last bits. Fixed vector integer shifts that could fail to compile on AVX2.
 - YDSP: tune combinations of instruction scheduling, output grouping, loop fusion, unrolling and sample versus voice SIMD offline with `yup_dsp_compiler tune`. Adjacent loops can forward intermediate array elements. SIMD handles paired interleaved reads and writes and subtractive dot products. Guarded accesses avoid redundant checks, and unfused chains can reuse intermediate buffers. Faster SIMD FIR filters, and faster strict wrapped sine banks and `tanh`. Smoothed gains can use SIMD while controls move, even before a feedback filter. Native JIT and generated C11 advance delay banks together up to the next wrap. Delay matrices and fixed mixes also use SIMD on WebAssembly and on x86-64 without FMA, and WebAssembly kernels call the math functions of the C library.
-- **Breaking**: YDSP rejects patches whose mistakes it used to ignore. Rename streams, parameters and states named like a built-in constant, such as `e` or `voiceIndex`. Return a value of the declared type on every path of a function. Call functions that use `'`, `mem`, `@` or `smooth` only from the per-sample body, outside loops. Give a declared node its overrides in the declaration, not in `process =`. Remove event connections between the nodes of a voice bank and inline delays on parameter connections.
-- **Behavior change**: YDSP functions without a declared type always return `float`, so `f() / 2` is never an integer division. Graphs compensate and report the latency of processors used inline in `process =`.
-- **Behavior change**: with `fastMath`, YDSP fuses `a * b + c` only on targets that have a fused multiply-add. WebAssembly, x86-64 without FMA and `.ydsb` bundles now round the product and the sum separately, and run faster.
-- **Behavior change**: with `fastMath` off, YDSP also leaves products with a constant zero gain out of sums. This speeds up decoders, and an infinity or NaN in such an input no longer reaches the output through them.
 - YDSP: fixed wrong results with shared input and output buffers, early returns, outputs read back after a branch or loop, delay taps in branches, missing array bounds checks, calls that change a state read in the same expression, boolean constants, adjacent loops, automation of the parameters listed after one that a graph parameter drives, packed SIMD lanes, vector selections and NaN comparisons on ARM64. All-sound-off also silences the audio delayed between the nodes of a voice, `getIntOutputValue()` and `YdspProcessor` read `int` and `bool` meters, and `table[order[i]]` parses. Fixed the language server on Windows and the TX81Z, SubtractOne, ZitaReverb, ControlRateWah and Transpose examples.
 - YDSP: `YdspCompiler::validateProject()` checks a project, unsaved files included, without generating code.
 

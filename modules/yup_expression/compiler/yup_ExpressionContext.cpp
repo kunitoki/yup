@@ -519,11 +519,12 @@ void ExpressionContext::addConstant (const String& name, const ExpressionType& t
 
 void ExpressionContext::addEnumValue (const String& typeName, const String& valueName, const ExpressionType& type, std::shared_ptr<void> value)
 {
-    if (findSymbol (typeName + "." + valueName) != nullptr)
+    const auto symbol = (enumPrefix != nullptr ? enumPrefix (typeName) : typeName + ".") + valueName;
+    if (findSymbol (symbol) != nullptr)
         return;
 
     const auto index = (int) getDeclarations().constants.size();
-    addConstant (typeName + "." + valueName, type, std::move (value));
+    addConstant (symbol, type, std::move (value));
 
     if ((int) getDeclarations().constants.size() > index)
         editDeclarations().enumValues[valueName].push_back (index);

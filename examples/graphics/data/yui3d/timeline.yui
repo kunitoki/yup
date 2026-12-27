@@ -24,7 +24,7 @@ style {
     .clock   { textFillColor: palette.accent; }
 
     // The camera stays where it is and sees a little wider, then narrower again
-    .camera { fov: 36deg; animation: breathe 14s easeInOut infinite alternate; }
+    .camera { fov: 36deg; animation: breathe 14s easeInOut infinite AnimationDirection.alternate; }
 
     @keyframes breathe {
         from { fov: 36deg; }
@@ -34,12 +34,12 @@ style {
 
 Scene3D {
     id: view;
-    background: #101116; ambient: #2a3040; toneMapping: aces;
+    background: #101116; ambient: #2a3040; toneMapping: ToneMapping.aces;
 
     Camera3D { class: camera; position: [3.6, 3.3, 5.9]; lookAt: [-0.4, 0.2, 0]; }
 
-    Light3D { type: directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
-    Light3D { type: point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
+    Light3D { type: LightType.directional; position: [-3.5, 6, 3]; lookAt: [0, 0, 0]; intensity: 1.8; radius: 0.015; castsShadows: true; }
+    Light3D { type: LightType.point; position: [3.2, 2.2, -2.8]; color: #5c7cff; intensity: 40; range: 14; }
 
     Model3D { source: "../gltf/stage.glb"; }
 
@@ -54,7 +54,7 @@ Scene3D {
         Node3D {
             node: "LampHead";
 
-            Light3D { type: spot; color: #ffd9a8; intensity: 32; range: 9; innerCone: 22deg; outerCone: 46deg; castsShadows: true; }
+            Light3D { type: LightType.spot; color: #ffd9a8; intensity: 32; range: 9; innerCone: 22deg; outerCone: 46deg; castsShadows: true; }
         }
     }
 
@@ -67,7 +67,7 @@ Scene3D {
 
         // A transport on the screen: the clip of the lamp, where it is, and how far each of the two clips has gone
         Node3D {
-            node: "Screen"; surface: emissive;
+            node: "Screen"; surface: SurfaceSlot.emissive;
 
             Column {
                 class: display; width: 416; height: 260; padding: "20 26"; gap: 10;
@@ -99,7 +99,7 @@ Scene3D {
             ToggleButton { id: lampLoop; text: "Loop"; checked: true; preferredWidth: 52; }
             ComboBox     { id: picker; items: lamp.clips; selectedIndex: view.loading ? -1 : 0; preferredWidth: 88; }
             Slider       { maximum: lamp.duration; value <=> lamp.time; flexGrow: 1; }
-            Label        { text: format ("%.2f / %.2f s", lamp.time, lamp.duration); preferredWidth: 96; justification: centerRight; }
+            Label        { text: format ("%.2f / %.2f s", lamp.time, lamp.duration); preferredWidth: 96; justification: Justification.centerRight; }
         }
 
         Row {
@@ -111,7 +111,7 @@ Scene3D {
             Label        { class: caption; text: "Speed"; preferredWidth: 40; }
             Slider       { id: rate; minimum: 0.25; maximum: 2; value: 1; preferredWidth: 62; }
             Slider       { maximum: computer.duration; value <=> computer.time; flexGrow: 1; }
-            Label        { text: format ("%.2f / %.2f s", computer.time, computer.duration); preferredWidth: 96; justification: centerRight; }
+            Label        { text: format ("%.2f / %.2f s", computer.time, computer.duration); preferredWidth: 96; justification: Justification.centerRight; }
         }
     }
 }

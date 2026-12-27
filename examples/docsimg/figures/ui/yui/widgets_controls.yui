@@ -3,8 +3,8 @@ drawing Fader {
     let y: trackBounds.centerY;
     let x: trackBounds.x + normalized * trackBounds.width;
 
-    line { from: point (trackBounds.x, y); to: point (trackBounds.right, y); stroke: palette.outline; strokeWidth: 4; cap: round; }
-    line { from: point (trackBounds.x, y); to: point (x, y); stroke: palette.accent; strokeWidth: 4; cap: round; }
+    line { from: point (trackBounds.x, y); to: point (trackBounds.right, y); stroke: palette.outline; strokeWidth: 4; cap: StrokeCap.round; }
+    line { from: point (trackBounds.x, y); to: point (x, y); stroke: palette.accent; strokeWidth: 4; cap: StrokeCap.round; }
     circle { id: thumb; center: point (x, y); radius: dragging ? 9 : 7; fill: palette.text; }
 }
 
@@ -13,10 +13,10 @@ drawing Stepper {
     rect { id: minus; bounds: decrementBounds.reduced (1); cornerRadius: 4; fill: pressedStep < 0 ? palette.accent : palette.surfaceRaised; }
     rect { id: plus; bounds: incrementBounds.reduced (1); cornerRadius: 4; fill: pressedStep > 0 ? palette.accent : palette.surfaceRaised; }
 
-    text { bounds: decrementBounds; text: "-"; fill: palette.text; justification: center; }
-    text { bounds: incrementBounds; text: "+"; fill: palette.text; justification: center; }
+    text { bounds: decrementBounds; text: "-"; fill: palette.text; justification: Justification.center; }
+    text { bounds: incrementBounds; text: "+"; fill: palette.text; justification: Justification.center; }
     text { bounds: rect (decrementBounds.right, trackBounds.y, incrementBounds.x - decrementBounds.right, trackBounds.height);
-           text: format ("%.0f", value); fill: palette.text; justification: center; }
+           text: format ("%.0f", value); fill: palette.text; justification: Justification.center; }
 }
 
 drawing Switch {
@@ -44,7 +44,7 @@ Row {
     padding: 12;
 
     Slider { id: fader; class: fader; value: 0.6; flexGrow: 1; }
-    Slider { id: stepper; class: stepper; sliderType: incDecButtons; minimum: 0; maximum: 10; interval: 1; value: 4; preferredWidth: 120; }
+    Slider { id: stepper; class: stepper; sliderType: SliderType.incDecButtons; minimum: 0; maximum: 10; interval: 1; value: 4; preferredWidth: 120; }
     SwitchButton { id: toggle; checked: true; preferredWidth: 56; }
-    ScrollBar { id: scroller; visibilityMode: alwaysVisible; preferredWidth: 12; }
+    ScrollBar { id: scroller; visibilityMode: ScrollBarVisibility.alwaysVisible; preferredWidth: 12; }
 }

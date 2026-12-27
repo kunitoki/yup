@@ -326,8 +326,8 @@ const ComponentTypeInfo& GridComponent::getClassTypeInfo()
                                  .layoutProperty (Properties::columnsId, Type::any, {}, LayoutEffect::own, "The column tracks: a count, or a list such as \"1fr 80px auto 20%\".")
                                  .layoutProperty (Properties::rowsId, Type::any, {}, LayoutEffect::own, "The row tracks: a count, or a list such as \"1fr 80px auto 20%\".")
                                  .layoutProperty (Properties::areasId, Type::string, {}, LayoutEffect::own, "The named areas, one row per comma separated group, as in \"head head, side main\".")
-                                 .layoutProperty (Properties::justifyId, Type::enumeration, gridAlignments.names[3], LayoutEffect::own, "How the children are placed horizontally in their cells.", gridAlignments.names)
-                                 .layoutProperty (Properties::alignId, Type::enumeration, gridAlignments.names[3], LayoutEffect::own, "How the children are placed vertically in their cells.", gridAlignments.names)
+                                 .layoutProperty (Properties::justifyId, Type::enumeration, gridAlignments.names[3], LayoutEffect::own, "How the children are placed horizontally in their cells.", gridAlignments.names, "LayoutJustification")
+                                 .layoutProperty (Properties::alignId, Type::enumeration, gridAlignments.names[3], LayoutEffect::own, "How the children are placed vertically in their cells.", gridAlignments.names, "LayoutAlignment")
                                  .build();
 
     return info;

@@ -117,7 +117,7 @@ TEST_F (Scene3DTests, BuildsTheSceneADocumentDescribes)
             id: view;
 
             Camera3D { id: camera; position: [0, 0, 4]; }
-            Light3D { id: lamp; type: point; intensity: 3; }
+            Light3D { id: lamp; type: LightType.point; intensity: 3; }
             Mesh3D {
                 id: quad;
                 vertices: [-1, -1, 0,  1, -1, 0,  1, 1, 0,  -1, 1, 0];
@@ -211,7 +211,7 @@ TEST_F (Scene3DTests, PropertiesSetTheFeatureNodesOfTheRoot)
             background: #102030;
             ambient: #404040;
             exposure: 1.5;
-            toneMapping: agx;
+            toneMapping: ToneMapping.agx;
             defaultLight: false;
             continuous: true;
         })yui");
@@ -272,7 +272,7 @@ TEST_F (Scene3DTests, PropertiesSetTheSettingsOfTheRenderer)
     EXPECT_FALSE (static_cast<bool> (bloom->defaultValue));
 
     YuiDocument document;
-    load (document, "Scene3D { id: view; tier: raster; samples: 2; bloom: true; }");
+    load (document, "Scene3D { id: view; tier: RenderTier.raster; samples: 2; bloom: true; }");
 
     auto* view = document.findById<SceneComponent> ("view");
     ASSERT_NE (view, nullptr);
@@ -304,15 +304,15 @@ TEST_F (Scene3DTests, EveryRenderSettingIsAProperty)
         Scene3D {
             id: view;
 
-            tier: full; taaSamples: 8; upscaling: temporal; renderScale: 0.75;
+            tier: RenderTier.full; taaSamples: 8; upscaling: RenderUpscaling.temporal; renderScale: 0.75;
             bloom: true; bloomThreshold: 2; bloomIntensity: 0.125; bloomRadius: 0.5;
             depthOfField: true; depthOfFieldMaxSize: 16;
             motionBlur: true; motionBlurShutter: 0.25;
             sunCascades: 3; shadowResolution: 1024;
-            softShadows: off; contactShadows: false;
-            ambientOcclusion: on; aoDistance: 0.5;
-            screenSpaceReflections: off; screenSpaceGI: on;
-            debugView: normals; wireframe: true;
+            softShadows: SoftShadows.off; contactShadows: false;
+            ambientOcclusion: AmbientOcclusion.on; aoDistance: 0.5;
+            screenSpaceReflections: ScreenSpaceReflections.off; screenSpaceGI: ScreenSpaceGI.on;
+            debugView: RenderDebugView.normals; wireframe: true;
         })yui");
 
     auto* view = document.findById<SceneComponent> ("view");
@@ -441,7 +441,7 @@ TEST_F (Scene3DTests, ACompositeOfA3DTypeInstantiates)
         Scene3D {
             id: view;
 
-            Lamp { id: lamp; type: spot; position: [0, 2, 0]; }
+            Lamp { id: lamp; type: LightType.spot; position: [0, 2, 0]; }
         })yui");
 
     auto* lamp = document.findById<SceneLightComponent> ("lamp");
@@ -743,7 +743,7 @@ TEST_F (Scene3DTests, ATierTheRendererDoesNotHaveIsReportedAndNotKept)
                                                  "}");
 
     ASSERT_TRUE (result.wasOk()) << result.getErrorMessage();
-    expectDiagnostic (document, "Scene3D.tier: expected one of automatic, raster, full");
+    expectDiagnostic (document, "Scene3D.tier: expected one of RenderTier.automatic, RenderTier.raster, RenderTier.full");
 
     // Where the value is written
     const auto* diagnostic = findDiagnostic (document, "Scene3D.tier");

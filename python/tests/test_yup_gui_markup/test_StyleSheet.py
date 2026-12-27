@@ -51,7 +51,7 @@ def test_parse_reads_the_properties_its_selectors_watch():
         style {
             TextButton,
             ComboBox:open {
-                cursor: hand;
+                cursor: MouseCursor.hand;
             }
             Slider, #special {
                 opacity: 0.4;

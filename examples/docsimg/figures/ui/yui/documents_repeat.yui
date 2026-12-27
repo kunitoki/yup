@@ -2,7 +2,7 @@
 Column {
     gap: 10;
 
-    Slider { id: steps; sliderType: incDecButtons; minimum: 1; maximum: 8; interval: 1; value: 6; preferredHeight: 28; }
+    Slider { id: steps; sliderType: SliderType.incDecButtons; minimum: 1; maximum: 8; interval: 1; value: 6; preferredHeight: 28; }
 
     Row {
         gap: 4; flexGrow: 1;

@@ -193,10 +193,10 @@ TEST_F (PopupMenuTest, TellsItsItemsAsSeriesADrawingReadsWithOneIndex)
                 line { id: rule; from: point (itemBounds[i].x + 8, itemBounds[i].centerY); to: point (itemBounds[i].right - 8, itemBounds[i].centerY);
                        stroke: palette.outline; visible: itemSeparator[i]; }
 
-                text { id: label; bounds: itemBounds[i].reduced (12, 2); text: itemTexts[i]; justification: centerLeft;
+                text { id: label; bounds: itemBounds[i].reduced (12, 2); text: itemTexts[i]; justification: Justification.centerLeft;
                        fill: itemEnabled[i] ? palette.text : palette.textMuted; visible: ! itemSeparator[i] && ! itemCustom[i]; }
 
-                text { id: shortcut; bounds: itemBounds[i].reduced (12, 2); text: itemShortcuts[i]; justification: centerRight;
+                text { id: shortcut; bounds: itemBounds[i].reduced (12, 2); text: itemShortcuts[i]; justification: Justification.centerRight;
                        fill: palette.textMuted; visible: len (itemShortcuts[i]) > 0; }
             }
         })yui");
@@ -1206,6 +1206,22 @@ TEST_F (PopupMenuTest, ScrollsPastASeparatorAtTheTop)
 
 //==============================================================================
 // Keyboard Navigation
+
+TEST_F (PopupMenuTest, TabReachesCustomControlsWithoutSelectingAMenuItem)
+{
+    parentComponent->setVisible (true);
+    auto menu = PopupMenu::create (PopupMenu::Options().withParentComponent (parentComponent.get()).withPosition (Point<int> (10, 10)));
+    auto button = std::make_unique<TextButton> ("customButton");
+    button->setSize (120, 30);
+    auto* target = button.get();
+    menu->addCustomItem (std::move (button), kCustomItemId);
+    menu->show ([] (int) {});
+
+    EXPECT_FALSE (menu->keyDown (KeyPress (KeyPress::tabKey), {}));
+    EXPECT_EQ (target, menu->findKeyboardFocusTarget (FocusMove::first));
+    EXPECT_TRUE (menu->isBeingShown());
+    menu->dismiss();
+}
 
 TEST_F (PopupMenuTest, SpaceAndKeypadEnterPickTheHighlightedItem)
 {

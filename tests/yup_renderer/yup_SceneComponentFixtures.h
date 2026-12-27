@@ -281,7 +281,7 @@ protected:
     */
     static String orthographicCamera()
     {
-        return "Camera3D { position: [0, 0, 4]; projection: orthographic; orthographicSize: 2; }";
+        return "Camera3D { position: [0, 0, 4]; projection: CameraProjection.orthographic; orthographicSize: 2; }";
     }
 
     /** Makes a scene the one a window would show: visible, 200 pixels wide and high. */

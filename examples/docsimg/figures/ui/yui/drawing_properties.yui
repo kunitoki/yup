@@ -16,7 +16,7 @@ drawing Knob {
     }
 
     line { from: bounds.center; to: polar (bounds.center, r * bezelSize * 0.62, lerp (135deg, 405deg, normalized));
-           stroke: palette.text; strokeWidth: 4; cap: round; }
+           stroke: palette.text; strokeWidth: 4; cap: StrokeCap.round; }
 }
 
 style {
@@ -27,7 +27,7 @@ style {
 }
 
 Row {
-    gap: 24; justify: center;
+    gap: 24; justify: LayoutJustification.center;
 
     Slider { class: knob; value: 0.2; preferredWidth: 100; }
     Slider { class: "knob plain"; value: 0.5; preferredWidth: 100; }

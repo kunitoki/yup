@@ -104,7 +104,7 @@ TEST_F (YuiParserTest, ParsesNamedBlocksInsideDrawings)
             viewBox: rect (0, 0, 24, 24);
             drawing Leaf { path { data: "M 5 0 L 10 10 L 0 10 Z"; } }
             pattern Dots { tile: rect (0, 0, 4, 4); circle { center: point (2, 2); radius: 1; } }
-            marker Arrow { size: size (6, 6); orient: auto; }
+            marker Arrow { size: size (6, 6); orient: MarkerOrientation.auto; }
             group {
                 fill: none;
                 use Leaf { bounds: rect (2, 2, 8, 8); fill: #00ff00; }
@@ -131,7 +131,7 @@ TEST_F (YuiParserTest, ParsesNamedBlocksInsideDrawings)
     const auto arrow = drawing.getChild (2);
     EXPECT_EQ (arrow.getType(), Identifier ("marker"));
     EXPECT_EQ (arrow.getProperty ("name").toString(), "Arrow");
-    EXPECT_EQ (arrow.getProperty ("orient").toString(), "auto");
+    EXPECT_EQ (arrow.getProperty ("orient").toString(), "MarkerOrientation.auto");
 
     const auto group = drawing.getChild (3);
     EXPECT_EQ (group.getProperty ("fill").toString(), "none");
@@ -213,7 +213,7 @@ TEST_F (YuiParserTest, BodyMembersCannotReplaceHeaderProperties)
 TEST_F (YuiParserTest, ParsesPaletteBlocks)
 {
     const auto result = YuiParser::parse (R"yui(
-        palette Ember { colors: "#100b00-#85cb33"; mode: dark; accent: #ff9a1f; })yui");
+        palette Ember { colors: "#100b00-#85cb33"; mode: PaletteMode.dark; accent: #ff9a1f; })yui");
 
     ASSERT_TRUE (result.wasOk()) << result.diagnostics.front().toString();
 
@@ -221,7 +221,7 @@ TEST_F (YuiParserTest, ParsesPaletteBlocks)
     ASSERT_TRUE (palette.isValid());
     EXPECT_EQ (palette.getProperty ("name").toString(), "Ember");
     EXPECT_EQ (palette.getProperty ("colors").toString(), "#100b00-#85cb33");
-    EXPECT_EQ (palette.getProperty ("mode").toString(), "dark");
+    EXPECT_EQ (palette.getProperty ("mode").toString(), "PaletteMode.dark");
     EXPECT_EQ (palette.getProperty ("accent").toString(), "#ff9a1f");
 }
 
@@ -342,7 +342,7 @@ TEST_F (YuiParserTest, ReportsStyleErrors)
     EXPECT_EQ (parseError ("style { @keyframes f { 1.2.3% { glow: 1; } } }"), "1:24: Expected 'from', 'to' or a percentage");
     EXPECT_EQ (parseError ("style { @keyframes f { 12.5% { glow: 1; } } }"), String());
     EXPECT_EQ (parseError ("style { @keyframes f { 150% { glow: 1; } } }"), "1:24: The keyframe position must be between 0% and 100%");
-    EXPECT_EQ (parseError ("palette P { mode: dark; }"), "1:25: The palette needs 'colors'");
+    EXPECT_EQ (parseError ("palette P { mode: PaletteMode.dark; }"), "1:37: The palette needs 'colors'");
     EXPECT_EQ (parseError ("style { Label { text: \"a;b\"; } }"), String());
 }
 

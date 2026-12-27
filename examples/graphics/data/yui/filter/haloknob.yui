@@ -39,11 +39,11 @@ drawing HaloKnob {
         let on: i / 27.0 <= normalized + 0.0001;
 
         line { from: polar (c, r * 0.895, a); to: polar (c, r * 0.985, a);
-               stroke: lit.withAlpha (0.5 * glowAmount); strokeWidth: tickWidth * 3.5; cap: round; feather: tickWidth * 3;
+               stroke: lit.withAlpha (0.5 * glowAmount); strokeWidth: tickWidth * 3.5; cap: StrokeCap.round; feather: tickWidth * 3;
                visible: on && glowAmount > 0; }
 
         line { from: polar (c, r * 0.895, a); to: polar (c, r * 0.985, a);
-               stroke: on ? core : trackColor; strokeWidth: on ? tickWidth : tickWidth * 0.7; cap: round; }
+               stroke: on ? core : trackColor; strokeWidth: on ? tickWidth : tickWidth * 0.7; cap: StrokeCap.round; }
     }
 
     let labelFont: defaultFont.withHeight (r * 0.1);
@@ -72,7 +72,7 @@ drawing HaloKnob {
     circle { id: rim; center: c; radius: knobRadius;
              strokeGradient: linearGradient (rgba (255, 255, 255, 0.2), c.translated (0, -knobRadius),
                                              rgba (255, 255, 255, 0.0), c.translated (0, -knobRadius * 0.2));
-             strokeWidth: max (1.0, knobRadius * 0.012); strokePosition: inside; }
+             strokeWidth: max (1.0, knobRadius * 0.012); strokePosition: StrokePosition.inside; }
 
     // The lit ticks reflected on the edge
     arc { id: reflection; center: c; radius: knobRadius * 0.975; from: a0; to: av;

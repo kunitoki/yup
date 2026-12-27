@@ -39,6 +39,9 @@ var describeDefault (const ComponentProperty& property)
 {
     const auto& value = property.defaultValue;
 
+    if (property.type == ComponentProperty::Type::enumeration && value.isString())
+        return property.getEnumPrefix() + value.toString();
+
     if (property.type == ComponentProperty::Type::color && (value.isInt() || value.isInt64()))
         return VariantConverter<Color>::fromVar (value).toString();
 
@@ -66,7 +69,7 @@ var describeProperty (const ComponentProperty& property)
         record->setProperty ("default", defaultValue);
 
     if (! property.enumValues.isEmpty())
-        record->setProperty ("values", var (property.enumValues));
+        record->setProperty ("values", var (property.getQualifiedEnumValues()));
 
     record->setProperty ("state", property.isState);
     record->setProperty ("styleable", property.isStyleable);
@@ -314,8 +317,29 @@ var describeExpressionsTopic()
 
     auto* enumerationRecord = new DynamicObject();
 
+    const auto addEnum = [&] (const String& type, const StringArray& values)
+    {
+        const auto prefix = PropertyExpression::getDrawingEnumPrefix (type);
+        StringArray qualified;
+        for (const auto& value : values)
+            qualified.add (prefix + value);
+        enumerationRecord->setProperty (type, var (qualified));
+    };
+
     for (const auto& [type, values] : context.getEnumerations())
-        enumerationRecord->setProperty (type, var (values));
+        addEnum (type, values);
+
+    addEnum ("focusMove", { "first", "last", "next", "previous", "left", "right", "up", "down" });
+    addEnum ("paletteMode", { "light", "dark" });
+    addEnum ("animationDirection", { "normal", "reverse", "alternate", "alternateReverse" });
+    addEnum ("animationFillMode", { "none", "forwards", "backwards", "both" });
+    addEnum ("cursor", { "none", "default", "arrow", "text", "wait", "waitArrow", "hand", "crosshair", "crossbones", "resizeLeftRight", "resizeUpDown", "resizeTopLeftRightBottom", "resizeBottomLeftRightTop", "resizeAll" });
+    addEnum ("ellipsis", { "none", "start", "middle", "end" });
+    addEnum ("orient", { "auto", "autoStartReverse" });
+    addEnum ("units", { "strokeWidth", "userSpace" });
+    addEnum ("operator", { "over", "in", "out", "atop", "xor", "lighter", "arithmetic" });
+    for (const auto* channel : { "xChannel", "yChannel" })
+        addEnum (channel, { "red", "green", "blue", "alpha" });
 
     // The named colors are too many to list: they are those of CSS
     StringArray constants;
@@ -329,9 +353,11 @@ var describeExpressionsTopic()
                           { "enumerations", var (enumerationRecord) },
                           { "constants", var (constants) },
                           { "notes", "A member is read as value.name and a method called as value.name (arguments), on a value of the type they are listed for. "
-                                     "The value of an enumeration is written by its name where one is expected. colors.<name> is a named color of CSS, such as "
+                                     "Enumeration values require their full Type.value prefix, e.g. FocusDirection.rtl or StrokeCap.round. colors.<name> is a named color of CSS, such as "
                                      "colors.orange. An expression also reads the properties of the component it is in, those of the components and models "
                                      "it names as id.property, palette.<role>, and tokens. A machine exposes its state as root.name. "
+                                     "In handlers, field.focus () requests keyboard focus and panel.moveFocus (FocusMove.next) navigates from the focused control. "
+                                     "Use FocusMove.first or FocusMove.last to enter the panel. Use take () to consume the key. "
                                      "Handlers can send (\"machine\", \"event\"), emit (\"event\", value) to a hosting PageSlot, or call "
                                      "slot.push (path), slot.replace (path), slot.pop (), slot.close () and slot.retry ()." },
                           { "docs", "docs/ui/yui/language.md" } });
@@ -439,7 +465,7 @@ var describeScenesTopic()
     background: #101014; flexGrow: 1;
 
     Camera3D { position: [0, 0.5, 4]; lookAt: [0, 0, 0]; fov: 45deg; }
-    Light3D { type: directional; rotation: [-45deg, 30deg, 0]; intensity: 3; }
+    Light3D { type: LightType.directional; rotation: [-45deg, 30deg, 0]; intensity: 3; }
 
     Mesh3D {
         position: [-1.5, 0, 0];

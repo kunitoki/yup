@@ -18,7 +18,7 @@ drawing Mark {
     viewBox: rect (0, 0, 28, 28);
 
     circle { center: bounds.center; radius: 13; stroke: palette.accent; strokeWidth: 2; }
-    path { data: "M 8 14 L 13 19 L 21 9"; stroke: palette.accent; strokeWidth: 2.5; cap: round; join: round; }
+    path { data: "M 8 14 L 13 19 L 21 9"; stroke: palette.accent; strokeWidth: 2.5; cap: StrokeCap.round; join: StrokeJoin.round; }
 }
 
 style {
@@ -36,9 +36,9 @@ Grid {
     Cell {
         name: "Row: justify, buttons as wide as their text";
 
-        Row { justify: start; gap: 4; flexGrow: 1; TextButton { text: "start"; } TextButton { text: "B"; } }
-        Row { justify: center; gap: 4; flexGrow: 1; TextButton { text: "center"; } TextButton { text: "B"; } }
-        Row { justify: spaceBetween; gap: 4; flexGrow: 1; TextButton { text: "space between"; } TextButton { text: "B"; } }
+        Row { justify: LayoutJustification.start; gap: 4; flexGrow: 1; TextButton { text: "start"; } TextButton { text: "B"; } }
+        Row { justify: LayoutJustification.center; gap: 4; flexGrow: 1; TextButton { text: "center"; } TextButton { text: "B"; } }
+        Row { justify: LayoutJustification.spaceBetween; gap: 4; flexGrow: 1; TextButton { text: "space between"; } TextButton { text: "B"; } }
     }
 
     Cell {
@@ -48,10 +48,10 @@ Grid {
             gap: 6;
             flexGrow: 1;
 
-            Row { align: start; gap: 4; flexGrow: 1; TextButton { text: "start"; flexGrow: 1; preferredHeight: 22; } }
-            Row { align: center; gap: 4; flexGrow: 1; TextButton { text: "center"; flexGrow: 1; preferredHeight: 22; } }
-            Row { align: end; gap: 4; flexGrow: 1; TextButton { text: "end"; flexGrow: 1; preferredHeight: 22; } }
-            Row { align: stretch; gap: 4; flexGrow: 1; TextButton { text: "stretch"; flexGrow: 1; } }
+            Row { align: LayoutAlignment.start; gap: 4; flexGrow: 1; TextButton { text: "start"; flexGrow: 1; preferredHeight: 22; } }
+            Row { align: LayoutAlignment.center; gap: 4; flexGrow: 1; TextButton { text: "center"; flexGrow: 1; preferredHeight: 22; } }
+            Row { align: LayoutAlignment.end; gap: 4; flexGrow: 1; TextButton { text: "end"; flexGrow: 1; preferredHeight: 22; } }
+            Row { align: LayoutAlignment.stretch; gap: 4; flexGrow: 1; TextButton { text: "stretch"; flexGrow: 1; } }
         }
     }
 
@@ -59,8 +59,8 @@ Grid {
         name: "FlexBox: wrap";
 
         FlexBox {
-            wrap: wrap;
-            align: start;
+            wrap: FlexWrap.wrap;
+            align: LayoutAlignment.start;
             gap: 4;
             flexGrow: 1;
 
@@ -99,9 +99,9 @@ Grid {
             flexGrow: 1;
 
             TextButton { text: "content"; }
-            TextButton { text: "3"; class: over; alignSelf: start; justifySelf: end; margin: 6; }
-            TextButton { text: "saved"; class: over; alignSelf: end; justifySelf: center; margin: 6; }
-            Label { text: "a label fits its text"; class: caption; alignSelf: start; justifySelf: start; margin: 8; }
+            TextButton { text: "3"; class: over; alignSelf: ItemAlignment.start; justifySelf: ItemJustification.end; margin: 6; }
+            TextButton { text: "saved"; class: over; alignSelf: ItemAlignment.end; justifySelf: ItemJustification.center; margin: 6; }
+            Label { text: "a label fits its text"; class: caption; alignSelf: ItemAlignment.start; justifySelf: ItemJustification.start; margin: 8; }
         }
     }
 
@@ -114,8 +114,8 @@ Grid {
 
             TextButton { text: "order 1"; order: 1; }
             TextButton { text: "margin"; margin: "0 12"; }
-            TextButton { text: "end"; alignSelf: end; }
-            Component  { drawing: Mark; alignSelf: center; }
+            TextButton { text: "end"; alignSelf: ItemAlignment.end; }
+            Component  { drawing: Mark; alignSelf: ItemAlignment.center; }
             TextButton { text: "grow"; flexGrow: 1; }
         }
     }

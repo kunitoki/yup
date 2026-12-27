@@ -19,7 +19,7 @@ style {
 
     .knob {
         drawing: PorcelainKnob;
-        cursor: resizeUpDown;
+        cursor: MouseCursor.resizeUpDown;
         trackColor: palette.accent;
         backgroundColor: palette.surfaceRaised;
         thumbColor: palette.text;
@@ -56,7 +56,7 @@ style {
     }
 
     .halo .knob:pressed {
-        animation: breathe 0.8s easeInOut infinite alternate;
+        animation: breathe 0.8s easeInOut infinite AnimationDirection.alternate;
     }
 
     @keyframes breathe {
@@ -110,7 +110,7 @@ style {
     }
 
     TextButton, ComboBox {
-        cursor: hand;
+        cursor: MouseCursor.hand;
     }
 
     ComboBox {

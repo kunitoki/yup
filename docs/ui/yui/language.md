@@ -124,7 +124,7 @@ metadata (`title`, `resizable`, `fullScreen`):
 ComboBox { items: ["sine", "square"]; selectedId: 1; }
 ListBox  { items: ["left", "right"]; selectedRow: 0; }
 TreeView { items: ["Sources/main.cpp", "Sources/Editor.cpp", "README.md"]; }
-Image    { source: "logo.svg"; fitting: scaleToFit; }
+Image    { source: "logo.svg"; fitting: ContentFit.scaleToFit; }
 ```
 
 An element's values apply in the order its type declares the properties, base
@@ -143,10 +143,16 @@ with the [graphics types](../../graphics/expressions.md) available:
 | Numbers, with units | `4`, `0.5`, `135deg`, `250ms`, `50%` |
 | Booleans and strings | `true`, `false`, `"CUTOFF"` |
 | Colors | `#ff8800`, `#ff880080`, `rgb (255, 136, 0)`, `colors.transparentBlack`, `palette.accent.darker (0.1)` |
-| Enumerations | `round`, `rotaryVerticalDrag`, `center` (a bare name the property knows) |
+| Enumerations | `StrokeCap.round`, `SliderType.rotaryVerticalDrag`, `Justification.center` |
 | Graphics values | `bounds.center`, `rect (0, 0, 20, 20)`, `polar (bounds.center, r, a)`, `[10, 20]` and `[0, 0, 20, 20]` for a point and a rectangle |
 | Arrays | `[0.25, 0.5]`, `["low", "high"]`, `lanes[0]`, `len (lanes)` |
 | Operators and calls | `enabled ? 1 : 0.4`, `lerp (a0, a1, normalized)`, `min (width, height) / 2` |
+
+Write enum literals without quotes, using the enum's full name, not the
+property name. For example, use `type: LightType.point;` on `Light3D` and
+`direction: FlexDirection.row;` on `FlexBox`. The same rule applies in styles and `set`
+calls. Drawing expressions and handlers also require the type, for example
+`cap: StrokeCap.round;` and `panel.moveFocus (FocusMove.first);`.
 
 An expression reads the names around it: the properties of the component it
 is written on (bare or prefixed by `self.`), `parent.`, the elements with an

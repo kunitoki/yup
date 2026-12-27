@@ -345,7 +345,7 @@ TEST_F (SceneModelComponentTests, ANodeIsBoundToAnEntityOfTheModelByNameOrByPath
 
                 Node3D { id: knob; node: "Knob"; rotation: [0, 90deg, 0]; }
                 Node3D { id: lidKnob; node: "Lid/Knob"; scale: 2; }
-                Node3D { id: lid; node: "Lid"; visible: false;  Light3D { id: lamp; type: point; } }
+                Node3D { id: lid; node: "Lid"; visible: false;  Light3D { id: lamp; type: LightType.point; } }
             }
         })yui");
 

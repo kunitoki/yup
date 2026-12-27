@@ -7,7 +7,7 @@ component Dial : Column {
     property label: string = "";
     property alias value <=> knob.value;
 
-    Slider { id: knob; sliderType: rotaryVerticalDrag; flexGrow: 1; }
+    Slider { id: knob; sliderType: SliderType.rotaryVerticalDrag; flexGrow: 1; }
 }
 
 drawing Card {

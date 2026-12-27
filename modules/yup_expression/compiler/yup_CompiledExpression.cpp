@@ -500,12 +500,18 @@ struct ExpressionCompiler
                 return context.getDeclarations().constants[(size_t) index].type == expectedType;
             });
 
-            if (indices.size() > 1 && expected == indices.end())
+            if (context.enumPrefix != nullptr || (indices.size() > 1 && expected == indices.end()))
             {
                 StringArray candidates;
 
                 for (const auto index : indices)
-                    candidates.add (context.getDeclarations().constants[(size_t) index].type->getName() + "." + name);
+                {
+                    const auto& type = context.getDeclarations().constants[(size_t) index].type->getName();
+                    candidates.add ((context.enumPrefix != nullptr ? context.enumPrefix (type) : type + ".") + name);
+                }
+
+                if (context.enumPrefix != nullptr)
+                    fail (e, "Unqualified enumeration value '" + name + "', use " + candidates.joinIntoString (" or "));
 
                 fail (e, "'" + name + "' is ambiguous, use one of " + candidates.joinIntoString (", "));
             }

@@ -5,6 +5,6 @@ style {
 
 Stack {
     TextButton { text: "content"; }
-    TextButton { text: "3"; class: over; alignSelf: start; justifySelf: end; margin: 8; preferredWidth: 28; preferredHeight: 28; }
-    TextButton { text: "saved"; class: over; alignSelf: end; justifySelf: center; margin: 10; preferredWidth: 120; preferredHeight: 28; }
+    TextButton { text: "3"; class: over; alignSelf: ItemAlignment.start; justifySelf: ItemJustification.end; margin: 8; preferredWidth: 28; preferredHeight: 28; }
+    TextButton { text: "saved"; class: over; alignSelf: ItemAlignment.end; justifySelf: ItemJustification.center; margin: 10; preferredWidth: 120; preferredHeight: 28; }
 }

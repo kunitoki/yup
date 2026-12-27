@@ -325,6 +325,7 @@ public:
     /** @internal */
     bool mouseWheel (const MouseEvent& event, const MouseWheelData& wheelData) override;
     /** @internal */
+    void focusGained() override;
     void focusLost() override;
 
 private:

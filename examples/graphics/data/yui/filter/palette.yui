@@ -1,7 +1,7 @@
 // The colors of the demo. The source colors build a full light palette, then single roles
 // are pinned to match the porcelain look of the knob.
 palette Porcelain {
-    mode: light;
+    mode: PaletteMode.light;
     colors: #ece9e1, #9aa3c0, #8d8b85, #3a3a3e, #fbfaf6;
 
     background: #ece9e1;
@@ -16,7 +16,7 @@ palette Porcelain {
 
 // The dark palettes of the other knobs, scoped to their cards by the stylesheet
 palette Midnight {
-    mode: dark;
+    mode: PaletteMode.dark;
     colors: #252628, #78c8ff, #8a8d92, #d9dbde, #2c2d30;
 
     background: #252628;
@@ -30,7 +30,7 @@ palette Midnight {
 }
 
 palette Slate {
-    mode: dark;
+    mode: PaletteMode.dark;
     colors: #3a4245, #a9c9c8, #93a0a2, #e4ebec, #414b4e;
 
     background: #3a4245;
@@ -44,7 +44,7 @@ palette Slate {
 }
 
 palette Steel {
-    mode: dark;
+    mode: PaletteMode.dark;
     colors: #2f3337, #f0b45a, #8f949a, #e2e4e6, #353a3e;
 
     background: #2f3337;

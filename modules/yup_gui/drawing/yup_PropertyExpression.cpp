@@ -44,6 +44,7 @@ const ExpressionContext& getPropertyExpressionBaseContext()
     static const ExpressionContext context = []
     {
         ExpressionContext result;
+        result.requireQualifiedEnumValues (PropertyExpression::getDrawingEnumPrefix);
         addGraphicsExpressionTypes (result);
         DrawingScope::addExpressionArrayTypes (result);
         return result;
@@ -774,6 +775,30 @@ Result PropertyExpression::splitArrayLiteral (StringRef text, StringArray& eleme
 }
 
 PropertyExpression::~PropertyExpression() = default;
+
+String PropertyExpression::getDrawingEnumPrefix (const String& name)
+{
+    static constexpr std::pair<const char*, const char*> prefixes[] = {
+        { "cap", "StrokeCap." },
+        { "join", "StrokeJoin." },
+        { "blend", "BlendMode." },
+        { "fitting", "ContentFit." },
+        { "spread", "GradientSpread." },
+        { "maskMode", "LayerMaskMode." },
+        { "ellipsis", "TextEllipsis." },
+        { "orient", "MarkerOrientation." },
+        { "units", "MarkerUnits." },
+        { "operator", "CompositeOperator." },
+        { "xChannel", "ColorChannel." },
+        { "yChannel", "ColorChannel." },
+        { "cursor", "MouseCursor." }
+    };
+
+    if (const auto prefix = detail::findNamed (prefixes, name))
+        return *prefix;
+
+    return ExpressionContext::getEnumPrefix (name);
+}
 
 //==============================================================================
 

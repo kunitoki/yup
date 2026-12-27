@@ -33,7 +33,7 @@ Grid {
         gridArea: "head";
         gap: spacing;
 
-        Image { id: brand; class: brand; source: "../../logo_black.png"; preferredWidth: 26; fitting: scaleToFit; }
+        Image { id: brand; class: brand; source: "../../logo_black.png"; preferredWidth: 26; fitting: ContentFit.scaleToFit; }
         Label { class: title; text: "Filter"; flexGrow: 1; textHeightProportion: 0.7; }
         ComboBox {
             id: mode;
@@ -79,7 +79,7 @@ Grid {
         gridArea: "foot";
         class: readout;
         enabled: power.checked;
-        justification: center;
+        justification: Justification.center;
         textHeightProportion: 0.75;
         text: mode.text + format ("   cutoff %.0f%%   resonance %.0f%%   ", params.cutoff * 100, params.resonance * 100)
               + format ("drive %.0f%%   mix %.0f%%", params.drive * 100, params.mix * 100);

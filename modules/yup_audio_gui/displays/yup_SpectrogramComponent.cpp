@@ -193,7 +193,7 @@ const ComponentTypeInfo& SpectrogramComponent::getClassTypeInfo()
                   { "viridis", SpectrogramColorMap::Type::viridis } },
                 [] (const S& s) { return s.getColorMap().getType(); },
                 &S::setColorMap,
-                "The colors the levels are drawn with.")
+                "The colors the levels are drawn with.", "SpectrogramColorMap")
             .property ("scrollSpeed", &S::getScrollSpeed, &S::setScrollSpeed, 1.0f, "How fast the waterfall scrolls: 1 follows the audio, 0 pauses it.")
             .property ("historyFrames", &S::getNumHistoryFrames, &S::setNumHistoryFrames, 256, "The rows of spectrum the waterfall keeps.")
             .build();

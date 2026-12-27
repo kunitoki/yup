@@ -122,7 +122,7 @@ TEST_F (SceneSurfaceTests, TheComponentsInsideANodeAreShownOnItsMeshAndTheOnesIn
 
             Component { id: panel; width: 200; height: 100;  Label { id: caption; text: "On the mesh"; } }
             Material3D { id: paint; }
-            Light3D { id: lamp; type: point; }
+            Light3D { id: lamp; type: LightType.point; }
         })yui")));
 
     auto* view = showSceneOf (document);
@@ -920,7 +920,7 @@ TEST_F (SceneSurfaceTests, TheMaterial3DOfANodeIsTheOneThatShowsItsComponents)
     YuiDocument document;
     load (document, sceneOf (withQuad (R"yui(
         Mesh3D {
-            id: quad; surface: baseColor; $QUAD
+            id: quad; surface: SurfaceSlot.baseColor; $QUAD
 
             Material3D { id: paint; baseColor: #808080; }
             Component { id: panel; width: 200; height: 100; }

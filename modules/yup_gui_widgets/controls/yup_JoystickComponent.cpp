@@ -121,7 +121,7 @@ const ComponentTypeInfo& JoystickComponent::getClassTypeInfo()
         addAxisProperties (builder, Axis::x);
         addAxisProperties (builder, Axis::y);
 
-        return builder.enumeration (JoystickComponentIds::grabMode, { "anywhere", "thumb" }, &JoystickComponent::getGrabMode, &JoystickComponent::setGrabMode, "Which part of the component reacts to the mouse.")
+        return builder.enumeration (JoystickComponentIds::grabMode, { "anywhere", "thumb" }, &JoystickComponent::getGrabMode, &JoystickComponent::setGrabMode, "Which part of the component reacts to the mouse.", "JoystickGrabMode")
             .property (JoystickComponentIds::thumbSize, &JoystickComponent::getThumbSize, &JoystickComponent::setThumbSize, 16.0f, "The diameter of the thumb, in points.")
             .property (JoystickComponentIds::snapBack, &JoystickComponent::isSnapBack, &JoystickComponent::setSnapBack, false, "Whether the thumb returns to the defaults when released.")
             .property (JoystickComponentIds::fineDragScale, &JoystickComponent::getFineDragScale, &JoystickComponent::setFineDragScale, 0.1, "What the movement of a drag is multiplied by while the fine drag modifier is held.")

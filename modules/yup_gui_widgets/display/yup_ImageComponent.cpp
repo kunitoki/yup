@@ -60,7 +60,7 @@ const ComponentTypeInfo& ImageComponent::getClassTypeInfo()
                                        { "stretchHeight", Fitting::stretchHeight } },
                                      &ImageComponent::getFitting,
                                      &ImageComponent::setFitting,
-                                     "How the image scales inside the component bounds.")
+                                     "How the image scales inside the component bounds.", "ContentFit")
                                  .enumeration<Justification::Flags> (
                                      ImageComponentIds::justification,
                                      { { "center", Justification::center },

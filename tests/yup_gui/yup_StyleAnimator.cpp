@@ -139,7 +139,7 @@ TEST_F (StyleAnimatorTests, ReportsTransitionErrors)
 
 TEST_F (StyleAnimatorTests, ParsesAnimationEntries)
 {
-    const auto parsed = StyleAnimator::parseAnimations ("pulse 1s easeInOut 0.5s infinite alternate both, flash 200ms 2.5 reverse forwards");
+    const auto parsed = StyleAnimator::parseAnimations ("pulse 1s easeInOut 0.5s infinite AnimationDirection.alternate AnimationFillMode.both, flash 200ms 2.5 AnimationDirection.reverse AnimationFillMode.forwards");
     ASSERT_TRUE (parsed.wasOk()) << parsed.getErrorMessage();
 
     const auto& entries = parsed.getReference();
@@ -165,7 +165,8 @@ TEST_F (StyleAnimatorTests, ReportsAnimationErrors)
     EXPECT_TRUE (StyleAnimator::parseAnimations ("1s").failed());
     EXPECT_TRUE (StyleAnimator::parseAnimations ("pulse flash 1s").failed());
     EXPECT_TRUE (StyleAnimator::parseAnimations ("pulse 1s 2 3").failed());
-    EXPECT_TRUE (StyleAnimator::parseAnimations ("pulse 1s normal reverse").failed());
+    EXPECT_TRUE (StyleAnimator::parseAnimations ("pulse 1s AnimationDirection.normal AnimationDirection.reverse").failed());
+    EXPECT_TRUE (StyleAnimator::parseAnimations ("pulse 1s alternate").failed());
 }
 
 TEST_F (StyleAnimatorTests, InterpolatesNumbersIntegersAndColors)
@@ -306,7 +307,7 @@ TEST_F (StyleAnimatorTests, StartingATransitionReplacesTheRunningOne)
 
 TEST_F (StyleAnimatorTests, PlaysIterationsInTheirDirection)
 {
-    startAnimation ("pulse 1s 2 alternate", { { 0.0, 0.0 }, { 1.0, 10.0 } });
+    startAnimation ("pulse 1s 2 AnimationDirection.alternate", { { 0.0, 0.0 }, { 1.0, 10.0 } });
 
     advance (0.25);
     EXPECT_DOUBLE_EQ (glow(), 2.5);
@@ -322,7 +323,7 @@ TEST_F (StyleAnimatorTests, PlaysIterationsInTheirDirection)
 
 TEST_F (StyleAnimatorTests, FillsBeforeAndAfterTheActiveTime)
 {
-    startAnimation ("pulse 1s 1s reverse both", { { 0.0, 0.0 }, { 1.0, 10.0 } });
+    startAnimation ("pulse 1s 1s AnimationDirection.reverse AnimationFillMode.both", { { 0.0, 0.0 }, { 1.0, 10.0 } });
 
     advance (0.5);
     EXPECT_DOUBLE_EQ (glow(), 10.0);

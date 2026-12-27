@@ -324,6 +324,9 @@ public:
 
     yup::Component* getFocusedComponent() const override { return focusedComponent; }
 
+    bool isEmbedded() const override { return embedded; }
+    bool embedded = false;
+
     yup::Component* getPointerTarget() const override { return pointerTarget; }
 
     bool isContinuousRepaintingEnabled() const override { return false; }

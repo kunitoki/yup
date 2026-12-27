@@ -137,6 +137,21 @@ void Viewport::setViewPosition (Point<float> position)
     repaint();
 }
 
+void Viewport::focusOfChildComponentChanged (Component* child, FocusChangeType)
+{
+    if (viewedComponent == nullptr || ! child->hasKeyboardFocus())
+        return;
+
+    for (auto* current = child; current != nullptr; current = current->getParentComponent())
+    {
+        if (current == viewedComponent)
+        {
+            scrollToShow (viewedComponent->getLocalArea (child, child->getLocalBounds()));
+            return;
+        }
+    }
+}
+
 void Viewport::scrollToShow (Rectangle<float> area)
 {
     auto position = viewPosition;

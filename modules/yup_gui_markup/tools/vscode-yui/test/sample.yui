@@ -8,7 +8,7 @@ tokens {
 }
 
 palette Midnight {
-    mode: dark;
+    mode: PaletteMode.dark;
     colors: #252628, #78c8ff, #8a8d92, #d9dbde, #2c2d30;
 
     background: #252628;
@@ -47,10 +47,10 @@ drawing DemoKnob {
     circle { id: bezel; center: c; radius: r * bezelSize;
              fillGradient: linearGradient (palette.accent.brighter (0.08), c.translated (0, -r),
                                            palette.accent.darker (0.05), c.translated (0, r));
-             stroke: palette.accent.darker (0.15); strokeWidth: max (1.0, r * 0.012); strokePosition: inside; }
+             stroke: palette.accent.darker (0.15); strokeWidth: max (1.0, r * 0.012); strokePosition: StrokePosition.inside; }
 
     line { id: pointer; from: polar (c, r * 0.4, av); to: polar (c, r * 0.68, av);
-           stroke: palette.text; strokeWidth: max (1.5, r * 0.03); cap: round; }
+           stroke: palette.text; strokeWidth: max (1.5, r * 0.03); cap: StrokeCap.round; }
 
     text { id: name; bounds: labelBox.withCenter (polar (c, r * 1.12, 90deg));
            text: label; font: defaultFont.withHeight (r * 0.12); fill: scale; }
@@ -68,7 +68,7 @@ component LabeledKnob : Column {
     Slider {
         id: knob;
         class: knob;
-        sliderType: rotaryVerticalDrag;
+        sliderType: SliderType.rotaryVerticalDrag;
         minimum: 0;
         maximum: 1;
         flexGrow: 1;
@@ -80,7 +80,7 @@ component LabeledKnob : Column {
     Label {
         id: readout;
         text: format ("%.0f %%", root.value * 100);
-        justification: center;
+        justification: Justification.center;
         textHeightProportion: 0.8;
         preferredHeight: rowHeight;
         opacity: knob.pressed ? 1 : 0.65;
@@ -99,7 +99,7 @@ style {
 
     .knob {
         drawing: DemoKnob;
-        cursor: resizeUpDown;
+        cursor: MouseCursor.resizeUpDown;
         trackColor: palette.accent;
         backgroundColor: palette.surfaceRaised;
         thumbColor: palette.text;
@@ -113,7 +113,7 @@ style {
     }
 
     .knob:pressed {
-        animation: breathe 0.8s easeInOut infinite alternate;
+        animation: breathe 0.8s easeInOut infinite AnimationDirection.alternate;
     }
 
     @keyframes breathe {
@@ -149,7 +149,7 @@ Column {
 
     Label {
         text: format ("cutoff %.0f%%   resonance %.0f%%", cutoff.value * 100, resonance.value * 100);
-        justification: center;
+        justification: Justification.center;
         preferredHeight: rowHeight;
     }
 }

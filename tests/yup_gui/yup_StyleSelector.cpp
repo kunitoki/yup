@@ -100,6 +100,9 @@ TEST_F (StyleSelectorTests, MatchesAttributeSelectors)
     EXPECT_TRUE (parse ("[title=\"hello\"]").matches (component));
     EXPECT_TRUE (parse ("[title!=\"other\"]").matches (component));
     EXPECT_FALSE (parse ("[title=\"other\"]").matches (component));
+    EXPECT_TRUE (parse ("[focusDirection=FocusDirection.inherit]").matches (component));
+    EXPECT_FALSE (parse ("[focusDirection=inherit]").matches (component));
+    EXPECT_FALSE (parse ("[focusDirection!=Direction.rtl]").matches (component));
 }
 
 TEST_F (StyleSelectorTests, AttributeSelectorsCompareBooleansAndNumbersAsWritten)
