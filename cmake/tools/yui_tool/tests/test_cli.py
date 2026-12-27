@@ -900,7 +900,7 @@ class YuiToolCliTests(unittest.TestCase):
         self.assertEqual(fields["position"], "point")
         self.assertEqual(properties["fineDragModifier"]["values"], ["FineDragModifier." + key for key in ("none", "shift", "ctrl", "alt", "command")])
         self.assertEqual(properties["fineDragModifier"]["default"], "FineDragModifier.shift")
-        self.assertEqual(properties["resetModifier"]["default"], "alt")
+        self.assertEqual(properties["resetModifier"]["default"], "ResetModifier.alt")
 
         self.assertFalse(types["DocumentWindow"]["instantiable"])
 
@@ -1645,7 +1645,7 @@ class YuiToolCliTests(unittest.TestCase):
         self.assertEqual(definition(".bar { drawing: Bar"), {"file": str(parts), "line": 1, "column": 9})
         self.assertEqual(definition('import "parts'), {"file": str(parts), "line": 1, "column": 1})
         self.assertEqual(definition("    use Cap"), {"file": str(ui), "line": 9, "column": 13})
-        self.assertEqual(definition("= palette.glow"), {"file": str(ui), "line": 5, "column": 55})
+        self.assertEqual(definition("= palette.glow"), {"file": str(ui), "line": 5, "column": 67})
         self.assertEqual(definition("    Dial { id: cutoff", inside=14), {"file": str(ui), "line": 16, "column": 11})
         self.assertEqual(definition("id: panel"), {})
 
