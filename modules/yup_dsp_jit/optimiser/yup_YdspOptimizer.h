@@ -108,6 +108,10 @@ public:
     /** Keep large scalar banks in state memory rather than spilling loop-carried registers. */
     void setLargeStateLocalityEnabled (bool enabled) noexcept { largeStateLocalityEnabled = enabled; }
 
+    /** Allow independent sections to wait for later inputs and carry matching
+        state tuples rather than only pairs of arithmetic updates. */
+    void setStateSectionSchedulingEnabled (bool enabled) noexcept { stateSectionSchedulingEnabled = enabled; }
+
     /** Enables splitting fast-math accumulation chains (off by default).
 
         Kept separate from the unroller it depends on for two reasons: it
@@ -353,8 +357,9 @@ public:
         windows are contiguous and disjoint for the entire parameter span. */
     bool widenDelayedMix (YdspIrFunction& fn);
 
-    /** Packs independent scalar filter sections across lanes, keeping each
-        group of corresponding states in a vector between samples. */
+    /** Packs independent scalar sections with matching state transitions.
+        The group runs after its inputs and before its first scalar consumer.
+        Each vector of states advances simultaneously on the sample back edge. */
     void packStateSections (YdspIrFunction& fn);
 
     /** Rematerializes scalar leaf values that would otherwise be parked around
@@ -700,6 +705,7 @@ private:
     bool unrollingEnabled = false;
     bool tapMirroringEnabled = false;
     bool largeStateLocalityEnabled = false;
+    bool stateSectionSchedulingEnabled = false;
     bool reductionSplittingEnabled = false;
     bool contractionEnabled = false;
     bool fastMath = false;

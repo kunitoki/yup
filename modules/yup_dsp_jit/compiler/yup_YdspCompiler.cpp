@@ -2076,6 +2076,7 @@ ResultValue<YdspBundle> YdspCompiler::compileBundle (StringRef source, const Yds
 ResultValue<YdspGeneratedSource> YdspCompiler::generateSource (StringRef source, const YdspGenerateOptions& options, StringRef importBasePath, ThreadPool* threadPool)
 {
     YdspCompileOptions compileOptions;
+    compileOptions.optimizationTier = options.optimizationTier;
     compileOptions.loopSchedule = options.loopSchedule;
     compileOptions.fastMath = options.fastMath;
     compileOptions.enableTracing = options.enableTracing;
@@ -2098,6 +2099,7 @@ ResultValue<YdspGeneratedSource> YdspCompiler::generateProjectSource (const File
         return makeResultValueFail (project.getErrorMessage());
 
     YdspCompileOptions compileOptions;
+    compileOptions.optimizationTier = options.optimizationTier;
     compileOptions.loopSchedule = options.loopSchedule;
     compileOptions.fastMath = options.fastMath;
     compileOptions.enableTracing = options.enableTracing;
@@ -2931,6 +2933,7 @@ private:
                                                 || target.target == YdspNativeTarget::asimd
                                                 || target.target == YdspNativeTarget::sse2
                                                 || target.target == YdspNativeTarget::avx2);
+        optimizer.setStateSectionSchedulingEnabled (options.optimizationTier == YdspOptimizationTier::aggressive);
         optimizer.setReductionSplittingEnabled (enableReductionSplitting);
 
         if (options.emitOptimizationReport)

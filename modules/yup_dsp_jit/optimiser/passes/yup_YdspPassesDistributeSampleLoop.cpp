@@ -105,7 +105,7 @@ public:
 
         numValues = static_cast<int> (fn.valueTypes.size());
 
-        if (numValues <= 0 || blockSizeVal >= numValues)
+        if (numValues <= 0 || blockSizeVal >= numValues || origLoop.induction >= numValues)
             return false;
 
         if (! verifyPreheaderZeroStart (origLoop.induction))
@@ -119,20 +119,16 @@ public:
         if (movInst.op != YdspIrOp::movI || movInst.result != origLoop.induction || movInst.a < 0)
             return false;
 
-        int incIndex = -1;
-
-        for (size_t i = body.insts.size() - 1; i-- > 0;)
-        {
-            if (body.insts[i].result == movInst.a)
-            {
-                incIndex = static_cast<int> (i);
-                break;
-            }
-        }
-
-        if (incIndex < 0)
+        std::vector<LoopValue> values;
+        if (! analyseLoopValues (fn, origLoop.headerBlock, bodyIndex, values))
             return false;
 
+        const auto& index = values[origLoop.induction];
+        const auto& increment = values[movInst.a];
+        if (index.definitions != 1 || index.outsideUses != 1 || ! increment.isLocal() || increment.uses != 1)
+            return false;
+
+        const int incIndex = increment.firstDefinition;
         const auto& incInst = body.insts[static_cast<size_t> (incIndex)];
 
         if (incInst.op != YdspIrOp::addI
@@ -141,17 +137,23 @@ public:
             || ! isConstantInt (incInst.b, 1))
             return false;
 
+        isCarried.assign (values.size(), false);
         std::vector<size_t> payloadIndices;
         payloadIndices.reserve (body.insts.size() - 2);
 
         for (size_t i = 0; i + 1 < body.insts.size(); ++i)
             if (i != static_cast<size_t> (incIndex))
+            {
+                const int result = body.insts[i].result;
+                if (result >= 0)
+                    isCarried[result] = values[result].crossesBoundary();
                 payloadIndices.push_back (i);
+            }
 
         if (payloadIndices.empty())
             return false;
 
-        if (! analyseBody (origLoop.induction, incInst.result, payloadIndices))
+        if (! analyseBody (origLoop.induction, payloadIndices))
             return false;
 
         if (! hasAnyStateful)
@@ -423,80 +425,10 @@ private:
         }
     }
 
-    bool analyseBody (int induction, int incResult, const std::vector<size_t>& payloadIndices)
+    bool analyseBody (int induction, const std::vector<size_t>& payloadIndices)
     {
         const auto& bodyInsts = fn.blocks[bodyIndex].insts;
         const size_t payloadCount = payloadIndices.size();
-
-        std::vector<int> defsOutside (static_cast<size_t> (numValues), 0);
-        std::vector<int> usesOutside (static_cast<size_t> (numValues), 0);
-        std::vector<int> defsInBody (static_cast<size_t> (numValues), 0);
-
-        for (size_t b = 0; b < fn.blocks.size(); ++b)
-        {
-            const auto& block = fn.blocks[b];
-
-            if (b == static_cast<size_t> (bodyIndex))
-            {
-                for (const size_t idx : payloadIndices)
-                {
-                    const auto& inst = block.insts[idx];
-
-                    if (inst.result >= 0)
-                    {
-                        if (inst.result >= numValues || inst.result == induction || inst.result == incResult)
-                            return false;
-
-                        ++defsInBody[static_cast<size_t> (inst.result)];
-                    }
-                }
-
-                continue;
-            }
-
-            for (const auto& inst : block.insts)
-            {
-                if (inst.result >= 0)
-                {
-                    if (inst.result >= numValues)
-                        return false;
-
-                    ++defsOutside[static_cast<size_t> (inst.result)];
-                }
-
-                for (int operand = 0; operand < 3; ++operand)
-                {
-                    if (! isValueIdOperand (inst.op, operand))
-                        continue;
-
-                    const int val = operand == 0 ? inst.a : (operand == 1 ? inst.b : inst.c);
-
-                    if (val >= 0)
-                    {
-                        if (val >= numValues)
-                            return false;
-
-                        if (b != 1 || val != induction)
-                            ++usesOutside[static_cast<size_t> (val)];
-                    }
-                }
-            }
-
-            if (block.term == YdspIrTerm::branchIf && block.termCond >= 0)
-            {
-                if (block.termCond >= numValues)
-                    return false;
-
-                ++usesOutside[static_cast<size_t> (block.termCond)];
-            }
-        }
-
-        if (usesOutside[static_cast<size_t> (incResult)] > 0 || usesOutside[static_cast<size_t> (induction)] > 0)
-            return false;
-
-        // Determine loop-carried / escaping values and disallow unsafe ops.
-        isCarried.assign (static_cast<size_t> (numValues), false);
-        std::vector<bool> seenDefInBody (static_cast<size_t> (numValues), false);
 
         bool sawStoreOutput = false;
 
@@ -547,35 +479,12 @@ private:
 
                 const int val = operand == 0 ? inst.a : (operand == 1 ? inst.b : inst.c);
 
-                if (val < 0)
-                    continue;
-
-                if (val == incResult)
+                if (val == induction && ((inst.op != YdspIrOp::loadInput && inst.op != YdspIrOp::storeOutput) || operand != 0))
                     return false;
-
-                if (val == induction)
-                {
-                    if ((inst.op != YdspIrOp::loadInput && inst.op != YdspIrOp::storeOutput) || operand != 0)
-                        return false;
-
-                    continue;
-                }
-
-                if (defsInBody[static_cast<size_t> (val)] > 0 && ! seenDefInBody[static_cast<size_t> (val)])
-                    isCarried[static_cast<size_t> (val)] = true;
-            }
-
-            if (inst.result >= 0)
-            {
-                const auto res = static_cast<size_t> (inst.result);
-                seenDefInBody[res] = true;
-
-                if (usesOutside[res] > 0 || defsOutside[res] > 0)
-                    isCarried[res] = true;
             }
         }
 
-        if (fn.blocks[bodyIndex].termCond == induction || fn.blocks[bodyIndex].termCond == incResult)
+        if (fn.blocks[bodyIndex].termCond == induction)
             return false;
 
         // Build per-iteration versioned DAG nodes.

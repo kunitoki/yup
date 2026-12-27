@@ -27,22 +27,6 @@ namespace
 
 //==============================================================================
 
-template <typename Callback>
-void forEachValueOperand (const YdspIrInst& inst, Callback&& callback)
-{
-    if (ydspFirstOperandIsSlot (inst.op))
-        return;
-
-    if (inst.a >= 0)
-        callback (inst.a);
-
-    if (inst.b >= 0)
-        callback (inst.b);
-
-    if (inst.c >= 0)
-        callback (inst.c);
-}
-
 bool isPackedIntOp (YdspIrOp op) noexcept
 {
     switch (op)
@@ -195,16 +179,7 @@ public:
 
         numValues = static_cast<int> (fn.valueTypes.size());
 
-        if (numValues <= 0)
-            return fail (YdspVectorizationReason::notVectorizable);
-
-        defsInBody.assign (static_cast<size_t> (numValues), 0);
-        defsElsewhere.assign (static_cast<size_t> (numValues), 0);
-        usesInBody.assign (static_cast<size_t> (numValues), 0);
-        usesElsewhere.assign (static_cast<size_t> (numValues), 0);
-        definedInHeader.assign (static_cast<size_t> (numValues), false);
-
-        if (! countDefsAndUses())
+        if (numValues <= 0 || ! analyseLoopValues (fn, header, body, loopValues))
             return fail (YdspVectorizationReason::notVectorizable);
 
         if (loop.bound.kind == YdspLoopBoundKind::constant)
@@ -299,7 +274,7 @@ public:
                 for (const auto& blk : fn.blocks)
                     for (const auto& inst : blk.insts)
                         if (isConstantOp (inst.op) && inst.result >= 0 && inst.result < numValues
-                            && defsInBody[static_cast<size_t> (inst.result)] + defsElsewhere[static_cast<size_t> (inst.result)] == 1)
+                            && loopValues[inst.result].definedOnce())
                             foldable[static_cast<size_t> (inst.result)] = 1;
 
                 if (loop.induction >= 0 && loop.induction < numValues)
@@ -365,7 +340,7 @@ private:
         if (value < 0 || value >= numValues)
             return false;
 
-        if (defsInBody[static_cast<size_t> (value)] + defsElsewhere[static_cast<size_t> (value)] != 1)
+        if (! loopValues[value].definedOnce())
             return false;
 
         for (const auto& block : fn.blocks)
@@ -485,55 +460,6 @@ private:
         return true;
     }
 
-    bool countDefsAndUses()
-    {
-        for (size_t b = 0; b < fn.blocks.size(); ++b)
-        {
-            const bool inBody = (static_cast<int> (b) == body);
-            const auto& block = fn.blocks[b];
-
-            for (const auto& inst : block.insts)
-            {
-                if (inst.result >= 0)
-                {
-                    if (inst.result >= numValues)
-                        return false;
-
-                    ++(inBody ? defsInBody : defsElsewhere)[static_cast<size_t> (inst.result)];
-
-                    if (static_cast<int> (b) == header)
-                        definedInHeader[static_cast<size_t> (inst.result)] = true;
-                }
-
-                bool operandsValid = true;
-
-                forEachValueOperand (inst, [&] (int value)
-                {
-                    if (value >= numValues)
-                    {
-                        operandsValid = false;
-                        return;
-                    }
-
-                    ++(inBody ? usesInBody : usesElsewhere)[static_cast<size_t> (value)];
-                });
-
-                if (! operandsValid)
-                    return false;
-            }
-
-            if (block.termCond >= 0)
-            {
-                if (block.termCond >= numValues)
-                    return false;
-
-                ++(inBody ? usesInBody : usesElsewhere)[static_cast<size_t> (block.termCond)];
-            }
-        }
-
-        return true;
-    }
-
     bool findInductionUpdate()
     {
         const auto& insts = fn.blocks[static_cast<size_t> (body)].insts;
@@ -549,30 +475,14 @@ private:
 
         inductionMoveIndex = last;
 
-        for (int j = last; j-- > 0;)
-        {
-            if (insts[static_cast<size_t> (j)].result == move.a)
-            {
-                incrementIndex = j;
-                break;
-            }
-        }
-
-        if (incrementIndex < 0)
+        const auto& step = loopValues[move.a];
+        if (! step.isLocal() || step.uses != 1)
             return false;
 
+        incrementIndex = step.firstDefinition;
         const auto& increment = insts[static_cast<size_t> (incrementIndex)];
 
-        if (increment.op != YdspIrOp::addI || increment.a != loop.induction)
-            return false;
-
-        if (! isConstantInt (increment.b, 1))
-            return false;
-
-        const auto step = static_cast<size_t> (increment.result);
-
-        return defsInBody[step] == 1 && defsElsewhere[step] == 0
-            && usesInBody[step] == 1 && usesElsewhere[step] == 0;
+        return increment.op == YdspIrOp::addI && increment.a == loop.induction && isConstantInt (increment.b, 1);
     }
 
     bool isConstantInt (int value, int64_t expected) const
@@ -580,7 +490,7 @@ private:
         if (value < 0 || value >= numValues)
             return false;
 
-        if (defsInBody[static_cast<size_t> (value)] + defsElsewhere[static_cast<size_t> (value)] != 1)
+        if (! loopValues[value].definedOnce())
             return false;
 
         for (const auto& block : fn.blocks)
@@ -671,9 +581,7 @@ private:
         // reader would see one value per vector instead of one per element.
         const auto convertsOnly = [&] (int value, size_t definedAt)
         {
-            const auto v = static_cast<size_t> (value);
-
-            if (defsInBody[v] != 1 || defsElsewhere[v] != 0 || usesElsewhere[v] != 0)
+            if (! loopValues[value].isLocal())
                 return false;
 
             for (size_t k = 0; k < insts.size(); ++k)
@@ -763,7 +671,7 @@ private:
 
             const auto value = static_cast<size_t> (inst.result);
 
-            if (defsInBody[value] != 1 || defsElsewhere[value] != 0 || usesElsewhere[value] != 0)
+            if (! loopValues[value].isLocal())
                 continue;
 
             if (fn.blocks[static_cast<size_t> (body)].termCond == inst.result)
@@ -833,8 +741,7 @@ private:
                 continue;
 
             const auto result = static_cast<size_t> (inst.result);
-            if (inst.result < 0 || defsInBody[result] != 1 || defsElsewhere[result] != 0 || usesElsewhere[result] != 0
-                || fn.valueTypes[result] != YdspValueType::int32Type)
+            if (inst.result < 0 || ! loopValues[result].isLocal() || fn.valueTypes[result] != YdspValueType::int32Type)
                 continue;
 
             if (inst.op == YdspIrOp::mulI)
@@ -946,51 +853,32 @@ private:
         {
             const auto& move = insts[j];
 
-            if (move.op == YdspIrOp::movI && move.result >= 0 && move.result != loop.induction && defsElsewhere[move.result])
+            if (move.op == YdspIrOp::movI && move.result >= 0 && move.result != loop.induction && loopValues[move.result].outsideDefinitions)
                 return false;
 
             if (move.op != YdspIrOp::movF || move.result < 0)
                 continue;
 
-            const auto accumulator = static_cast<size_t> (move.result);
-
-            if (defsElsewhere[accumulator] == 0 && usesElsewhere[accumulator] == 0)
+            const auto& carried = loopValues[move.result];
+            if (! carried.crossesBoundary())
                 continue;
 
-            if (defsElsewhere[accumulator] == 0 || defsInBody[accumulator] != 1)
+            if (! carried.readsIncoming() || carried.definedInHeader || carried.outsideDefinitions == 0 || carried.definitions != 1 || carried.uses != 1)
                 return false;
 
-            if (fn.valueTypes[accumulator] != YdspValueType::float32Type)
+            if (fn.valueTypes[move.result] != YdspValueType::float32Type || move.a < 0)
                 return false;
 
-            int addIndex = -1;
-
-            for (size_t k = j; k-- > 0;)
-            {
-                if (insts[k].result == move.a)
-                {
-                    addIndex = static_cast<int> (k);
-                    break;
-                }
-            }
-
-            if (addIndex < 0)
+            const auto& sum = loopValues[move.a];
+            if (! sum.isLocal() || sum.uses != 1 || sum.firstDefinition != carried.firstUse)
                 return false;
 
+            const int addIndex = sum.firstDefinition;
             const auto& add = insts[static_cast<size_t> (addIndex)];
 
             // A subtractive dot product accumulates negative terms. The
             // reverse subtraction instead negates the seed on every iteration.
             if (add.op != YdspIrOp::addF && ! (add.op == YdspIrOp::subF && add.a == move.result))
-                return false;
-
-            const auto sum = static_cast<size_t> (add.result);
-
-            if (defsInBody[sum] != 1 || defsElsewhere[sum] != 0
-                || usesInBody[sum] != 1 || usesElsewhere[sum] != 0)
-                return false;
-
-            if (usesInBody[accumulator] != 1)
                 return false;
 
             const auto addend = add.a == move.result ? add.b
@@ -1001,7 +889,7 @@ private:
                 return false;
 
             if (fn.valueTypes[static_cast<size_t> (addend)] != YdspValueType::float32Type
-                || fn.valueTypes[sum] != YdspValueType::float32Type)
+                || fn.valueTypes[add.result] != YdspValueType::float32Type)
                 return false;
 
             reductions.push_back ({ move.result, addIndex, static_cast<int> (j), addend, -1 });
@@ -1045,43 +933,33 @@ private:
             return false;
 
         const auto& ops = fn.blocks[body].insts;
-        std::vector<int> def (numValues, -1), firstUse (numValues, -1);
-        for (int i = 0; i < static_cast<int> (ops.size()); ++i)
+        for (const auto& op : ops)
         {
-            const auto& op = ops[i];
             if (op.keepsOrder || op.keepsSeparateRounding || isStateArrayAccess (op.op)
                 || op.op == Op::floorF || op.op == Op::ceilF || op.op == Op::rintF || op.op == Op::ftoi)
                 return false;
-            if (op.result >= 0)
-                def[op.result] = i;
-            forEachValueOperand (op, [&] (int v)
-            {
-                if (firstUse[v] < 0)
-                    firstUse[v] = i;
-            });
-        }
-        for (const auto& op : ops)
-        {
             const int v = op.result;
-            if (v < 0 || v == loop.induction || ! defsElsewhere[v])
+            if (v < 0 || v == loop.induction || ! loopValues[v].outsideDefinitions)
                 continue;
+            const auto& carried = loopValues[v];
             if ((op.op != Op::movF && op.op != Op::movI)
-                || defsInBody[v] != 1 || usesInBody[v] != 1 || firstUse[v] < 0 || firstUse[v] >= def[v]
-                || fn.laneCountOf (v) != 1 || definedInHeader[v]
-                || op.a < 0 || defsElsewhere[op.a] || def[op.a] < 0 || def[op.a] >= def[v])
+                || carried.definitions != 1 || carried.uses != 1 || ! carried.readsIncoming()
+                || fn.laneCountOf (v) != 1 || carried.definedInHeader
+                || op.a < 0 || ! loopValues[op.a].isLocal())
                 return false;
 
+            const int update = loopValues[op.a].firstDefinition;
             const bool floating = op.op == Op::movF && fn.valueTypes[v] == YdspValueType::float32Type;
-            if (floating && def[op.a] < firstUse[v] && delay.state < 0)
+            if (floating && update < carried.firstUse && delay.state < 0)
             {
                 delay = { v, op.a };
                 continue;
             }
 
-            const auto& mul = ops[firstUse[v]];
-            const auto& add = ops[def[op.a]];
+            const auto& mul = ops[carried.firstUse];
+            const auto& add = ops[update];
             if (mul.op != (floating ? Op::mulF : Op::mulI) || add.op != (floating ? Op::addF : Op::addI)
-                || mul.result < 0 || usesInBody[mul.result] != 1 || firstUse[v] >= def[op.a]
+                || mul.result < 0 || loopValues[mul.result].uses != 1 || carried.firstUse >= update
                 || (add.a != mul.result && add.b != mul.result))
                 return false;
             const int scale = mul.a == v ? mul.b : mul.a;
@@ -1090,8 +968,8 @@ private:
                 return false;
             if (floating)
             {
-                if (scan.state >= 0 || ! isLoopInvariant (scale) || def[addend] < 0
-                    || defsElsewhere[addend] || def[addend] >= def[op.a])
+                if (scan.state >= 0 || ! isLoopInvariant (scale) || ! loopValues[addend].isLocal()
+                    || loopValues[addend].firstDefinition >= update)
                     return false;
                 scan = { v, mul.result, op.a, scale, addend };
             }
@@ -1499,13 +1377,13 @@ private:
 
             const auto result = static_cast<size_t> (inst.result);
 
-            if (defsInBody[result] != 1)
+            if (loopValues[result].definitions != 1)
                 return false;
 
             if (inst.result == loop.induction || isReductionAccumulator (inst.result) || carries (inst.result))
                 continue;
 
-            if (defsElsewhere[result] != 0 || usesElsewhere[result] != 0)
+            if (loopValues[result].crossesBoundary())
                 return false;
         }
 
@@ -1515,8 +1393,7 @@ private:
 
             forEachValueOperand (inst, [&] (int value)
             {
-                if (defsInBody[static_cast<size_t> (value)] == 0
-                    && definedInHeader[static_cast<size_t> (value)])
+                if (loopValues[value].definitions == 0 && loopValues[value].definedInHeader)
                     available = false;
             });
 
@@ -1532,7 +1409,7 @@ private:
         return value >= 0
             && value < numValues
             && value != loop.induction
-            && defsInBody[static_cast<size_t> (value)] == 0;
+            && loopValues[value].definitions == 0;
     }
 
     //==============================================================================
@@ -1603,7 +1480,7 @@ private:
 
             forEachValueOperand (inst, [&] (int value)
             {
-                if (defsInBody[static_cast<size_t> (value)] > 0 && ! valueHoisted[static_cast<size_t> (value)])
+                if (loopValues[value].definitions > 0 && ! valueHoisted[static_cast<size_t> (value)])
                     operandsReady = false;
             });
 
@@ -1673,8 +1550,7 @@ private:
             if (isVector[static_cast<size_t> (scalar)])
                 return scalar;
 
-            const bool definedInBody = defsInBody[static_cast<size_t> (scalar)] > 0
-                                    && ! valueHoisted[static_cast<size_t> (scalar)];
+            const bool definedInBody = loopValues[scalar].definitions > 0 && ! valueHoisted[static_cast<size_t> (scalar)];
 
             auto& cache = definedInBody ? bodySplats : preheaderSplats;
 
@@ -2004,7 +1880,7 @@ private:
 
         const auto v = static_cast<size_t> (value);
 
-        if (defsInBody[v] == 0 || valueHoisted[v])
+        if (loopValues[v].definitions == 0 || valueHoisted[v])
             return value;
 
         auto& slot = tailRemap[v];
@@ -2376,8 +2252,7 @@ private:
 
     bool hasStreamAccess = false;
 
-    std::vector<int> defsInBody, defsElsewhere, usesInBody, usesElsewhere;
-    std::vector<bool> definedInHeader;
+    std::vector<LoopValue> loopValues;
     std::vector<bool> isVector;
     std::vector<bool> widened;
     std::vector<std::optional<int>> rampOffset;

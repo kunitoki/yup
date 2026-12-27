@@ -49,7 +49,8 @@ std::unique_ptr<YdspIrProgram> loopDistBuildIr (StringRef source,
                                                 bool fastMath = true,
                                                 bool packedFma = false,
                                                 bool splitReductions = false,
-                                                int vectorWidth = 4)
+                                                int vectorWidth = 4,
+                                                YdspOptimizationTier tier = YdspOptimizationTier::automatic)
 {
     YdspLexer lexer (source, diagnostics);
     auto tokens = lexer.tokenize();
@@ -71,6 +72,7 @@ std::unique_ptr<YdspIrProgram> loopDistBuildIr (StringRef source,
     optimizer.setTargetHasPackedFusedMultiplyAdd (packedFma);
     optimizer.setReductionSplittingEnabled (splitReductions);
     optimizer.setLargeStateLocalityEnabled (packedFma);
+    optimizer.setStateSectionSchedulingEnabled (tier == YdspOptimizationTier::aggressive);
     optimizer.setTargetHasVectorMath (vectorMath);
     optimizer.setVectorizationEnabled (true);
     optimizer.setVectorWidth (vectorWidth);
@@ -1411,6 +1413,95 @@ TEST (YdspLoopDistributionTests, PackedSectionsAndControlArraysResumeAcrossBlock
             level = 0.5f * (level + gain);
             EXPECT_NEAR (4 * (u - v + 0.375f * z) * std::exp (level), output[i], 2e-5f) << i;
         }
+    }
+}
+
+TEST (YdspLoopDistributionTests, PacksIndependentHistoriesWhenTheirDrivesBecomeAvailable)
+{
+    String source = "processor P { input stream in; output stream out; input parameter float gain = 0.5;\n";
+    for (int i = 0; i < 64; ++i)
+        source << "state float a" << i << " = " << i << ".0; state float b" << i << ";\n";
+
+    source << "state float c0, c1, c2, c3;\nprocess {\n";
+    for (int i = 0; i < 4; ++i)
+    {
+        source << "let drive" << i << " = in * (gain + " << i + 1 << ".0);\n"
+               << "let old" << i << " = a" << i << ";\n"
+               << "let older" << i << " = b" << i << ";\n"
+               << "let w" << i << " = drive" << i << " - (0.125 * old" << i << " + 0.25 * older" << i << ");\n"
+               << "let y" << i << " = 0.5 * (c" << i << " + (w" << i << " - 2.0 * old" << i << "));\n";
+        if (i % 2 == 0)
+            source << "a" << i << " = w" << i << "; b" << i << " = old" << i << "; c" << i << " = older" << i << ";\n";
+        else
+            source << "c" << i << " = older" << i << "; b" << i << " = old" << i << "; a" << i << " = w" << i << ";\n";
+    }
+    const auto patch = loopDistPatch (source + "out = y0 + y1 - y2 + y3; } }");
+    YdspDiagnostics diagnostics;
+    const auto build = [&] (StringRef program, YdspOptimizationTier tier)
+    {
+        return loopDistBuildIr (program, diagnostics, true, false, true, false, 4, tier);
+    };
+    const auto ir = build (patch, YdspOptimizationTier::aggressive);
+    ASSERT_NE (nullptr, ir) << diagnostics.toString();
+    const auto& fn = *ir->kernels.front();
+    ASSERT_TRUE (YdspOptimizer::verifyIr (fn).wasOk());
+    ASSERT_GT (fn.blocks.size(), 2u);
+    const auto& body = fn.blocks[2].insts;
+    EXPECT_EQ (12, std::count_if (fn.blocks.front().insts.begin(), fn.blocks.front().insts.end(),
+                                  [] (const auto& op) { return op.op == YdspIrOp::loadStateF; }));
+    EXPECT_TRUE (std::none_of (body.begin(), body.end(), [] (const auto& op)
+    {
+        return op.op == YdspIrOp::storeStateF || op.op == YdspIrOp::vreduceAddF;
+    }));
+
+    const auto cascade = patch.replace ("drive1 = in", "drive1 = y0")
+                              .replace ("drive2 = in", "drive2 = y1")
+                              .replace ("drive3 = in", "drive3 = y2");
+    const auto expectUnpacked = [&] (StringRef program, YdspOptimizationTier tier)
+    {
+        const auto unpacked = build (program, tier);
+        ASSERT_NE (nullptr, unpacked) << diagnostics.toString();
+        const auto& entry = unpacked->kernels.front()->blocks.front().insts;
+        EXPECT_TRUE (std::none_of (entry.begin(), entry.end(), [] (const auto& op) { return op.op == YdspIrOp::loadStateF; }));
+    };
+    expectUnpacked (patch, YdspOptimizationTier::automatic);
+    expectUnpacked (cascade, YdspOptimizationTier::aggressive);
+
+    YdspCompiler compiler;
+    YdspGenerateOptions settings;
+    settings.className = "HistoryBank";
+    settings.fastMath = false;
+    settings.emitOptimizationReport = true;
+    for (auto tier : { YdspOptimizationTier::baseline, YdspOptimizationTier::automatic, YdspOptimizationTier::aggressive })
+    {
+        settings.optimizationTier = tier;
+        auto generated = compiler.generateSource (patch, settings);
+        ASSERT_TRUE (generated.wasOk()) << generated.getErrorMessage();
+        EXPECT_EQ (tier, compiler.getOptimizationReport().optimizationTier);
+        EXPECT_EQ (tier != YdspOptimizationTier::baseline, compiler.getOptimizationReport().vectorizationEnabled);
+        if (tier == YdspOptimizationTier::aggressive)
+            EXPECT_TRUE (generated.getReference().kernelSource.contains (" = ydsp_f32x4_insert ("));
+    }
+
+    YdspCompileOptions options;
+    options.fastMath = false;
+    options.optimizationTier = YdspOptimizationTier::aggressive;
+    auto optimized = loopDistCompileGraph (patch, compiler, options);
+    options.optimizationTier = YdspOptimizationTier::baseline;
+    auto baseline = loopDistCompileGraph (patch, compiler, options);
+    ASSERT_NE (nullptr, optimized);
+    ASSERT_NE (nullptr, baseline);
+    ASSERT_TRUE (optimized->prepare (48000.0, 65).wasOk());
+    ASSERT_TRUE (baseline->prepare (48000.0, 65).wasOk());
+    const auto input = loopDistMakeSignal (65);
+    std::vector<float> actual (65), reference (65);
+    for (auto [gain, frames] : { std::pair { 0.25f, 1 }, { -0.75f, 17 }, { 0.5f, 65 }, { 0.0f, 3 } })
+    {
+        optimized->setParameter ("p.gain", gain);
+        baseline->setParameter ("p.gain", gain);
+        loopDistRunBlock (*optimized, input.data(), actual.data(), frames);
+        loopDistRunBlock (*baseline, input.data(), reference.data(), frames);
+        EXPECT_EQ (0, std::memcmp (reference.data(), actual.data(), frames * sizeof (float)));
     }
 }
 

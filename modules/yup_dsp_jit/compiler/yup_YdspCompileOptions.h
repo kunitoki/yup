@@ -34,7 +34,7 @@ enum class YdspOptimizationTier
 {
     baseline,
     automatic,
-    aggressive
+    aggressive /**< Also consider scheduling independent state updates together in large banks. */
 };
 
 //==============================================================================
@@ -207,6 +207,10 @@ struct YdspGenerateOptions
 
     /** Pin the loop schedule for the generated kernels. Measure on the deployment CPU. */
     YdspLoopSchedule loopSchedule = YdspLoopSchedule::automatic;
+
+    /** Select the same loop transformations as live compilation, independently
+        of the deployment target and the fast-math policy. */
+    YdspOptimizationTier optimizationTier = YdspOptimizationTier::automatic;
 };
 
 //==============================================================================

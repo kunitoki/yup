@@ -27,6 +27,85 @@ namespace yup
 namespace
 {
 
+template <typename Callback>
+void forEachValueOperand (const YdspIrInst& inst, Callback&& callback)
+{
+    if (ydspFirstOperandIsSlot (inst.op))
+        return;
+
+    if (inst.a >= 0)
+        callback (inst.a);
+
+    if (inst.b >= 0)
+        callback (inst.b);
+
+    if (inst.c >= 0)
+        callback (inst.c);
+}
+
+// Recover the loop arguments after SSA lowering, on the body the transform
+// will actually rewrite. A read on the defining instruction sees the old value.
+struct LoopValue
+{
+    int definitions = 0, outsideDefinitions = 0;
+    int uses = 0, outsideUses = 0;
+    int firstDefinition = -1, firstUse = -1;
+    bool definedInHeader = false;
+
+    bool definedOnce() const noexcept { return definitions + outsideDefinitions == 1; }
+    bool readsIncoming() const noexcept { return firstUse >= 0 && firstUse <= firstDefinition; }
+    bool crossesBoundary() const noexcept { return definitions > 0 && (readsIncoming() || outsideDefinitions || outsideUses); }
+    bool isLocal() const noexcept { return definitions == 1 && ! crossesBoundary(); }
+};
+
+bool analyseLoopValues (const YdspIrFunction& fn, int header, int body, std::vector<LoopValue>& values)
+{
+    const int count = static_cast<int> (fn.valueTypes.size());
+    values.assign (fn.valueTypes.size(), {});
+    for (int b = 0; b < static_cast<int> (fn.blocks.size()); ++b)
+    {
+        const auto& block = fn.blocks[b];
+        const auto read = [&] (int v, int index)
+        {
+            auto& value = values[v];
+            if (b != body)
+                ++value.outsideUses;
+            else if (++value.uses == 1)
+                value.firstUse = index;
+        };
+        for (int i = 0; i < static_cast<int> (block.insts.size()); ++i)
+        {
+            const auto& inst = block.insts[i];
+            if (inst.result >= count || inst.op == YdspIrOp::phi)
+                return false;
+            if (inst.result >= 0)
+            {
+                auto& value = values[inst.result];
+                value.definedInHeader |= b == header;
+                if (b != body)
+                    ++value.outsideDefinitions;
+                else if (++value.definitions == 1)
+                    value.firstDefinition = i;
+            }
+            bool valid = true;
+            forEachValueOperand (inst, [&] (int v)
+            {
+                if (v >= count)
+                    valid = false;
+                else
+                    read (v, i);
+            });
+            if (! valid)
+                return false;
+        }
+        if (block.termCond >= count)
+            return false;
+        if (block.termCond >= 0)
+            read (block.termCond, static_cast<int> (block.insts.size()));
+    }
+    return true;
+}
+
 bool hasValueResult (YdspIrOp op)
 {
     switch (op)

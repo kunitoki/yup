@@ -31,7 +31,7 @@ if (! graph)
 | --- | --- | --- |
 | `targetPolicy` | `YdspTargetPolicy::host` | `host` compiles for the CPU the code is running on. `baseline` compiles for `baselineTarget` instead, so the same instructions are emitted everywhere. |
 | `baselineTarget` | `YdspNativeTarget::scalar` | The instruction set used when the policy is `baseline`: `scalar`, `sse2`, `avx2`, `avx512` or `asimd`. Ignored under the `host` policy. |
-| `optimizationTier` | `YdspOptimizationTier::automatic` | `baseline` turns every loop transform off and keeps the kernels scalar. `automatic` enables vectorization, unrolling and reduction splitting. `aggressive` currently behaves like `automatic` and notes in the report what it would additionally need. |
+| `optimizationTier` | `YdspOptimizationTier::automatic` | `baseline` turns every loop transform off and keeps the kernels scalar. `automatic` enables vectorization, unrolling and reduction splitting. `aggressive` also looks for independent state updates it can schedule together in large banks. The same setting is available on `YdspGenerateOptions` for C11. |
 | `loopSchedule` | `YdspLoopSchedule::automatic` | Balance dependency latency and register pressure. `natural` keeps the order produced by earlier passes, `latency` prioritizes the critical path and `pressure` favors freeing registers early. `mix2` and `mix4` group output calculations. Loop transforms can be combined with one instruction schedule (see below). |
 | `fastMath` | `true` | See [Fast math](#fast-math) below. |
 | `emitOptimizationReport` | `false` | Fills in the report described in [Reading the report](#reading-the-report). It costs a little compile time, nothing at runtime. |
@@ -323,9 +323,13 @@ A few consequences are worth knowing when you write a patch:
   `float` states, generated C11 and the ASIMD, SSE2 and AVX2 JIT backends
   access those states directly and keep each section's instructions together
   to reduce stack spills.
-  In either math mode, two to four independent two-state sections can share a
-  SIMD register for each state, even when their coefficients differ. This keeps
-  shorter groups vectorized as individual filter cascades end. For a bank of smoothed
+  On four-lane targets with packed FMA, two to four independent two-state
+  sections can share a SIMD register for each state. Their coefficients can
+  differ. `YdspOptimizationTier::aggressive` also considers sections with
+  other state counts, history shifts such as `older = previous; previous = next;`
+  and inputs computed between sections. Sections that feed one another stay
+  in dependency order, and strict mode keeps the output sum in source order.
+  Compare the two tiers on the deployment CPU. For a bank of smoothed
   gains, the first sample can also establish that the control arrays have
   settled. A new block always runs the first update again.
 - **A `process block` keeps scalar state in registers too.** It is read once

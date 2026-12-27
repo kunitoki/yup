@@ -16,6 +16,10 @@ Generated C11 calls `fft` and `ifft` through the kernel context. The graph
 prepares one `FFTProcessor<float>` per transform size per node, just as for
 live patches. No compiler or C++ FFT headers are needed in the C source.
 
+`YdspGenerateOptions::optimizationTier` selects the same [optimization
+tiers](optimization.md) as live compilation. It defaults to `automatic`.
+Changing the tier does not change `fastMath` or the deployment target.
+
 Set `YdspGenerateOptions::emitOptimizationReport` before generation, then read
 `compiler.getOptimizationReport().executionReport.getKernels()`. Each kernel
 reports a structural `iterationExpression`. Its `transforms` list gives each
