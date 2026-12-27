@@ -359,7 +359,7 @@ const scene = `Scene3D {
     background: #101014; flexGrow: 1;
 
     Camera3D { position: [0, 0.5, 4]; lookAt: [0, 0, 0]; }
-    Light3D { type: directional; rotation: [-45deg, 30deg, 0]; intensity: 3; }
+    Light3D { type: LightType.directional; rotation: [-45deg, 30deg, 0]; intensity: 3; }
 
     Mesh3D {
         vertices: [-1, -1, 0,  1, -1, 0,  1, 1, 0,  -1, 1, 0];
@@ -477,7 +477,7 @@ test ("a scene written as elements loads, and the schema describes the 3D types"
 });
 
 test ("the audio components load with no state, and the schema describes their types", () => {
-    write ("audio/main.yui", "Column {\n    SpectrumAnalyzer { displayType: lines; }\n    Spectrogram { colorMap: viridis; }\n    CartesianPlane { title: \"Response\"; }\n    AudioView { }\n\n    Row {\n        KMeter { channel: 0; }\n        ModWheel { }\n        PitchWheel { }\n        MidiKeyboard { lowestVisibleKey: 36; highestVisibleKey: 84; }\n    }\n}\n");
+    write ("audio/main.yui", "Column {\n    SpectrumAnalyzer { displayType: SpectrumDisplay.lines; }\n    Spectrogram { colorMap: SpectrogramColorMap.viridis; }\n    CartesianPlane { title: \"Response\"; }\n    AudioView { }\n\n    Row {\n        KMeter { channel: 0; }\n        ModWheel { }\n        PitchWheel { }\n        MidiKeyboard { lowestVisibleKey: 36; highestVisibleKey: 84; }\n    }\n}\n");
 
     const checked = verify ("audio/main.yui");
 

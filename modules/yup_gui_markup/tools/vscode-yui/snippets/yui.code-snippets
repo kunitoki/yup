@@ -129,7 +129,7 @@
   "Animation": {
     "prefix": "animation",
     "body": [
-      "animation: ${1:pulse} ${2:0.8}s ${3|easeInOut,easeOut,easeIn,linear|} ${4|infinite alternate,infinite,1|};"
+      "animation: ${1:pulse} ${2:0.8}s ${3|easeInOut,easeOut,easeIn,linear|} ${4|infinite AnimationDirection.alternate,infinite,1|};"
     ],
     "description": "An animation of a keyframes sequence"
   },
@@ -137,7 +137,7 @@
     "prefix": "palette",
     "body": [
       "palette ${1:Name} {",
-      "    mode: ${2|dark,light|};",
+      "    mode: PaletteMode.${2|dark,light|};",
       "    colors: ${3:#252628}, ${4:#78c8ff}, ${5:#8a8d92}, ${6:#d9dbde}, ${7:#2c2d30};",
       "",
       "    background: $3;",
@@ -204,8 +204,8 @@
     "prefix": "stack",
     "body": [
       "Stack {",
-      "    justify: ${1|center,start,end,stretch|};",
-      "    align: ${2|center,start,end,stretch|};",
+      "    justify: LayoutJustification.${1|center,start,end,stretch|};",
+      "    align: LayoutAlignment.${2|center,start,end,stretch|};",
       "",
       "    Label { text: \"${3:Overlay}\"; }",
       "}"
@@ -219,7 +219,7 @@
       "    background: ${1:#101014}; flexGrow: 1;",
       "",
       "    Camera3D { position: [${2:0, 0.5, 4}]; lookAt: [0, 0, 0]; }",
-      "    Light3D { type: directional; rotation: [-45deg, 30deg, 0]; intensity: ${3:3}; }",
+      "    Light3D { type: LightType.directional; rotation: [-45deg, 30deg, 0]; intensity: ${3:3}; }",
       "",
       "    Mesh3D {",
       "        vertices: [-1, -1, 0,  1, -1, 0,  1, 1, 0,  -1, 1, 0];",
