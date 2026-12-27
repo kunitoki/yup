@@ -112,6 +112,10 @@ public:
         state tuples rather than only pairs of arithmetic updates. */
     void setStateSectionSchedulingEnabled (bool enabled) noexcept { stateSectionSchedulingEnabled = enabled; }
 
+    /** Allow a sample loop to reuse coefficients when a decaying error can no
+        longer change their rounded inputs. The error still advances every sample. */
+    void setRoundedControlSpecializationEnabled (bool enabled) noexcept { roundedControlSpecializationEnabled = enabled; }
+
     /** Enables splitting fast-math accumulation chains (off by default).
 
         Kept separate from the unroller it depends on for two reasons: it
@@ -706,6 +710,7 @@ private:
     bool tapMirroringEnabled = false;
     bool largeStateLocalityEnabled = false;
     bool stateSectionSchedulingEnabled = false;
+    bool roundedControlSpecializationEnabled = false;
     bool reductionSplittingEnabled = false;
     bool contractionEnabled = false;
     bool fastMath = false;

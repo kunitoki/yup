@@ -31,7 +31,7 @@ if (! graph)
 | --- | --- | --- |
 | `targetPolicy` | `YdspTargetPolicy::host` | `host` compiles for the CPU the code is running on. `baseline` compiles for `baselineTarget` instead, so the same instructions are emitted everywhere. |
 | `baselineTarget` | `YdspNativeTarget::scalar` | The instruction set used when the policy is `baseline`: `scalar`, `sse2`, `avx2`, `avx512` or `asimd`. Ignored under the `host` policy. |
-| `optimizationTier` | `YdspOptimizationTier::automatic` | `baseline` turns every loop transform off and keeps the kernels scalar. `automatic` enables vectorization, unrolling and reduction splitting. `aggressive` also looks for independent state updates it can schedule together in large banks. The same setting is available on `YdspGenerateOptions` for C11. |
+| `optimizationTier` | `YdspOptimizationTier::automatic` | `baseline` turns every loop transform off and keeps the kernels scalar. `automatic` enables vectorization, unrolling and reduction splitting. `aggressive` also looks for independent state updates it can schedule together in large banks and rounded control values it can reuse. The same setting is available on `YdspGenerateOptions` for C11. |
 | `loopSchedule` | `YdspLoopSchedule::automatic` | Balance dependency latency and register pressure. `natural` keeps the order produced by earlier passes, `latency` prioritizes the critical path and `pressure` favors freeing registers early. `mix2` and `mix4` group output calculations. Loop transforms can be combined with one instruction schedule (see below). |
 | `fastMath` | `true` | See [Fast math](#fast-math) below. |
 | `emitOptimizationReport` | `false` | Fills in the report described in [Reading the report](#reading-the-report). It costs a little compile time, nothing at runtime. |
@@ -385,7 +385,12 @@ A few consequences are worth knowing when you write a patch:
 - **Settled controls.** In either mode a sample loop can check whether its
   input-independent smoothers or crossfade controls would leave every state
   bit unchanged. If so, their coefficients and fixed delay taps
-  are computed once for that span. Delay heads, buffer accesses and decisions
+  are computed once for that span. With `aggressive`, a coefficient such as
+  `sin (target + error)` can also be reused while the error still decays.
+  The compiler checks that the rounded argument has the same bits throughout
+  the rest of the decay, not just on two consecutive samples. The error
+  still advances every sample, including when the audio uses it directly.
+  Delay heads, buffer accesses and decisions
   based on audio input still run in sample order. A new target or a fade in
   progress keeps the per-sample updates. On targets with vector math, the
   compiler can still apply a moving gain and shape several input samples

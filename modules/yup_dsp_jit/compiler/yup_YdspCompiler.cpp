@@ -2934,6 +2934,7 @@ private:
                                                 || target.target == YdspNativeTarget::sse2
                                                 || target.target == YdspNativeTarget::avx2);
         optimizer.setStateSectionSchedulingEnabled (options.optimizationTier == YdspOptimizationTier::aggressive);
+        optimizer.setRoundedControlSpecializationEnabled (options.optimizationTier == YdspOptimizationTier::aggressive);
         optimizer.setReductionSplittingEnabled (enableReductionSplitting);
 
         if (options.emitOptimizationReport)

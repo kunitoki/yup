@@ -28,9 +28,10 @@ namespace
 class SampleLoopDistributor
 {
 public:
-    SampleLoopDistributor (YdspIrFunction& functionToDistribute, int targetWidth)
+    SampleLoopDistributor (YdspIrFunction& functionToDistribute, int targetWidth, bool allowRoundedControls)
         : fn (functionToDistribute)
         , vectorWidth (targetWidth)
+        , roundedControls (allowRoundedControls)
     {
     }
 
@@ -1389,6 +1390,90 @@ private:
         fn.vectorWidth = 4;
     }
 
+    struct ControlRange
+    {
+        bool varies = false, observed = false;
+        int pole = -1, delta = -1;
+        int limit = -1, live = -1;
+    };
+
+    // For s' = p * (s + d), d == +0 and 0 < p <= 1 put every subsequent
+    // value between the first and +0. Follow monotone operations with one
+    // varying operand up to the inputs we want to reuse, not through a call.
+    std::vector<ControlRange> controlRanges (const std::vector<bool>& fixed, const std::vector<bool>& defined,
+                                             const std::vector<bool>& guard) const
+    {
+        using Op = YdspIrOp;
+        std::vector<ControlRange> ranges (fixed.size());
+        int recurrences = 0;
+        for (const auto& node : nodes)
+        {
+            const int state = node.inst.result;
+            if (! node.writesCarried || ! fixed[state] || node.opNode[0] < 0)
+                continue;
+            const auto& product = nodes[node.opNode[0]];
+            if (product.inst.op != Op::mulF)
+                continue;
+            const int side = product.opNode[0] >= 0 ? 0 : 1;
+            const int pole = side == 0 ? product.inst.b : product.inst.a;
+            if (product.opNode[side] < 0 || defined[pole])
+                continue;
+            const auto& sum = nodes[product.opNode[side]].inst;
+            if (sum.op != Op::addF || (sum.a != state && sum.b != state))
+                continue;
+
+            auto& range = ranges[state];
+            range.pole = pole;
+            range.delta = sum.a == state ? sum.b : sum.a;
+            range.varies = ranges[sum.result].varies = ranges[product.inst.result].varies = true;
+            if (++recurrences > 4)
+                return {};
+        }
+        if (recurrences == 0)
+            return {};
+
+        // Bound the duplicated arithmetic even for long chains with one use.
+        int projections = 0, checks = 0;
+        for (const auto& node : nodes)
+        {
+            const auto& op = node.inst;
+            if (op.result < 0 || ! fixed[op.result])
+                continue;
+            int varying = 0;
+            forEachValueOperand (op, [&] (int v) { varying += ranges[v].varies; });
+            if (varying == 0)
+                continue;
+
+            // No other state update may depend on a changing value. In
+            // particular the drive and pole must themselves stay fixed.
+            if (guard[op.result] || node.writesCarried)
+            {
+                if (! ranges[op.result].varies || varying != 1)
+                    return {};
+                continue;
+            }
+            if ((op.op == Op::addF || op.op == Op::subF || op.op == Op::mulF)
+                && varying == 1 && ! defined[ranges[op.a].varies ? op.b : op.a])
+            {
+                if (++projections > 32)
+                    return {};
+                ranges[op.result].varies = true;
+                continue;
+            }
+            forEachValueOperand (op, [&] (int v)
+            {
+                if (ranges[v].varies && ! ranges[v].observed)
+                {
+                    ranges[v].observed = true;
+                    ++checks;
+                }
+            });
+        }
+        if (projections == 0 || checks == 0 || checks > 8)
+            return {};
+        return ranges;
+    }
+
     // A single control has to save a math call to pay for its check.
     bool specializeSettledControls (const YdspIrLoop& loop, int minUpdates)
     {
@@ -1494,6 +1579,10 @@ private:
                     guard[nodes[producer].inst.result] = true;
         }
 
+        std::vector<ControlRange> ranges;
+        if (roundedControls && hasControlMath && ! requirePacking && bodyIndex == 2)
+            ranges = controlRanges (fixed, defined, guard);
+
         // Keep the settled copy, but let the moving path widen expensive control math.
         auto header = fn.blocks[1];
         if (! requirePacking && minUpdates > 1 && fn.vectorMathEnabled && hasControlMath
@@ -1508,49 +1597,109 @@ private:
         auto other = loop;
         other.induction = emitConstI (setup.insts, 0);
         std::vector<int> remap (fixed.size(), -1);
-        int condition = -1;
+        using Op = YdspIrOp;
+        using Type = YdspValueType;
+        const auto emit = [&] (Op op, int a, int b = -1, Type type = Type::boolType)
+        {
+            const int id = newValue (type);
+            entry.insts.push_back ({ op, id, a, b });
+            return id;
+        };
+        const auto bits = [&] (int v) { return emit (Op::bitcastFtoI, v, -1, Type::int32Type); };
+        const auto same = [&] (int a, int b)
+        {
+            const int before = bits (a);
+            return emit (Op::eqI, before, bits (b));
+        };
+        const auto require = [&] (int& test, int value) { test = test < 0 ? value : emit (Op::andB, test, value); };
+        int condition = -1, exact = -1, rounded = -1;
+        int zero = -1, oneF = -1;
+        if (! ranges.empty())
+        {
+            zero = emit (Op::constF, -1, -1, Type::float32Type);
+            oneF = emit (Op::constF, -1, -1, Type::float32Type);
+            entry.insts.back().fvalue = 1.0;
+            for (auto& range : ranges)
+                if (range.varies)
+                    range.limit = zero;
+        }
         for (const auto& node : nodes)
         {
             auto inst = node.inst;
+            const int id = inst.result;
+            const bool hoist = settled (node);
+            const bool varies = ! ranges.empty() && id >= 0 && ranges[id].varies;
             if ((inst.op == YdspIrOp::loadInput || inst.op == YdspIrOp::storeOutput) && inst.a == loop.induction)
                 inst.a = other.induction;
             for (int i = 0; i < 3; ++i)
                 if (node.opNode[i] >= 0)
                 {
-                    const int id = nodes[node.opNode[i]].inst.result;
-                    if (remap[id] >= 0)
-                        setOperand (inst, i, remap[id]);
+                    const int v = nodes[node.opNode[i]].inst.result;
+                    if (! hoist && ! ranges.empty() && ranges[v].live >= 0)
+                        setOperand (inst, i, ranges[v].live);
+                    else if (remap[v] >= 0)
+                        setOperand (inst, i, remap[v]);
                 }
 
-            if (node.writesCarried && settled (node))
+            if (varies)
+            {
+                // Only the coefficient is constant. Replay the recurrence
+                // for direct audio uses and for the next block's state.
+                inst.keepsSeparateRounding = inst.keepsOrder = true;
+                auto live = inst;
+                auto limit = inst;
+                const int operands[] { node.inst.a, node.inst.b };
+                for (int i = 0; i < 2; ++i)
+                    if (const int v = operands[i]; v >= 0 && ranges[v].varies)
+                    {
+                        if (ranges[v].live >= 0)
+                            setOperand (live, i, ranges[v].live);
+                        setOperand (limit, i, ranges[v].limit);
+                    }
+                if (! node.writesCarried)
+                    live.result = ranges[id].live = newValue (Type::float32Type);
+                hot.insts.push_back (live);
+                if (! guard[id] && ! node.writesCarried)
+                {
+                    limit.result = ranges[id].limit = newValue (Type::float32Type);
+                    entry.insts.push_back (limit);
+                }
+            }
+
+            if (node.writesCarried && hoist)
             {
                 // A bitwise fixed point preserves signed zero and denormals.
-                const int before = newValue (YdspValueType::int32Type);
-                const int after = newValue (YdspValueType::int32Type);
-                const int equal = newValue (YdspValueType::boolType);
-                entry.insts.push_back ({ YdspIrOp::bitcastFtoI, before, inst.result });
-                entry.insts.push_back ({ YdspIrOp::bitcastFtoI, after, inst.a });
-                entry.insts.push_back ({ YdspIrOp::eqI, equal, before, after });
-                if (condition < 0)
-                    condition = equal;
-                else
+                require (varies ? exact : condition, same (id, inst.a));
+                if (varies)
                 {
-                    const int both = newValue (YdspValueType::boolType);
-                    entry.insts.push_back ({ YdspIrOp::andB, both, condition, equal });
-                    condition = both;
+                    const auto& range = ranges[id];
+                    require (rounded, emit (Op::gtF, range.pole, zero));
+                    require (rounded, emit (Op::leF, range.pole, oneF));
+                    require (rounded, same (remap[range.delta] >= 0 ? remap[range.delta] : range.delta, zero));
                 }
                 continue;
             }
 
-            const bool hoist = settled (node);
-            auto& destination = ! hoist ? hot : guard[inst.result] ? entry : setup;
+            auto& destination = ! hoist ? hot : (guard[id] || varies) ? entry : setup;
             if (inst.result >= 0 && ! node.writesCarried)
             {
-                const auto id = static_cast<size_t> (inst.result);
                 inst.result = newValue (fn.valueTypes[id]);
                 remap[id] = inst.result;
             }
             destination.insts.push_back (inst);
+        }
+        if (! ranges.empty())
+        {
+            for (int v = 0; v < numValues; ++v)
+                if (ranges[v].observed)
+                {
+                    const int first = remap[v] >= 0 ? remap[v] : v;
+                    // Reject NaNs even when their payloads match; the bit test
+                    // also distinguishes opposite zeros and flushed subnormals.
+                    require (rounded, emit (Op::eqF, first, ranges[v].limit));
+                    require (rounded, same (first, ranges[v].limit));
+                }
+            require (condition, emit (Op::orB, exact, rounded));
         }
 
         YdspIrBlock finish;
@@ -2153,6 +2302,7 @@ private:
 
     YdspIrFunction& fn;
     const int vectorWidth;
+    const bool roundedControls;
     int numValues = 0;
 
     std::vector<bool> isCarried;
@@ -2171,7 +2321,7 @@ private:
 
 bool YdspOptimizer::distributeSampleLoop (YdspIrFunction& fn)
 {
-    return SampleLoopDistributor (fn, vectorWidth).run();
+    return SampleLoopDistributor (fn, vectorWidth, roundedControlSpecializationEnabled).run();
 }
 
 } // namespace yup

@@ -73,6 +73,7 @@ std::unique_ptr<YdspIrProgram> loopDistBuildIr (StringRef source,
     optimizer.setReductionSplittingEnabled (splitReductions);
     optimizer.setLargeStateLocalityEnabled (packedFma);
     optimizer.setStateSectionSchedulingEnabled (tier == YdspOptimizationTier::aggressive);
+    optimizer.setRoundedControlSpecializationEnabled (tier == YdspOptimizationTier::aggressive);
     optimizer.setTargetHasVectorMath (vectorMath);
     optimizer.setVectorizationEnabled (true);
     optimizer.setVectorWidth (vectorWidth);
@@ -879,6 +880,115 @@ TEST (YdspLoopDistributionTests, SettledControlsResumeSmoothingOnParameterChange
             EXPECT_NEAR (y, output[i], 1e-6) << i;
         }
     }
+}
+
+TEST (YdspLoopDistributionTests, RoundedCoefficientsKeepAdvancingTheResidual)
+{
+    const auto source = loopDistPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            input parameter float target = 0.0, pole = 0.5, level = 0.0;
+            state float last, residual, previous, error;
+            process {
+                residual = pole * (residual + (last - target));
+                last = target;
+                error = ((previous - level) + error) * 0.5;
+                previous = level;
+                let angle = 1.0 + 0.25 * (target + residual);
+                let gain = sin (angle) + cos (level - error);
+                out = in * gain + residual;
+            }
+        }
+    )YDSP");
+    auto input = loopDistMakeSignal (65);
+    input.front() = 0.0f; // Expose the residual exactly at each block boundary.
+    for (const bool fastMath : { false, true })
+    {
+        SCOPED_TRACE (fastMath);
+        YdspDiagnostics diagnostics;
+        const auto ir = loopDistBuildIr (source, diagnostics, false, fastMath, true, false, 4, YdspOptimizationTier::aggressive);
+        ASSERT_NE (nullptr, ir) << diagnostics.toString();
+        const auto& fn = *ir->kernels.front();
+        ASSERT_TRUE (YdspOptimizer::verifyIr (fn).wasOk());
+        const auto* settled = loopDistSettledLoop (fn);
+        ASSERT_NE (nullptr, settled);
+        const auto& entry = fn.blocks.front().insts;
+        EXPECT_TRUE (std::any_of (entry.begin(), entry.end(), [] (const auto& op) { return op.op == YdspIrOp::orB; }));
+        if (! fastMath)
+        {
+            const auto& setup = fn.blocks[settled->headerBlock - 1].insts;
+            EXPECT_TRUE (std::any_of (setup.begin(), setup.end(), [] (const auto& op) { return op.op == YdspIrOp::sinF; }));
+        }
+        const auto& body = fn.blocks[settled->headerBlock + 1].insts;
+        EXPECT_TRUE (std::any_of (body.begin(), body.end(), [] (const auto& op) { return op.op == YdspIrOp::mulF && op.keepsOrder; }));
+
+        YdspCompiler compiler;
+        YdspCompileOptions options;
+        options.fastMath = fastMath;
+        options.optimizationTier = YdspOptimizationTier::aggressive;
+        auto graph = loopDistCompileGraph (source, compiler, options);
+        ASSERT_NE (nullptr, graph);
+        ASSERT_TRUE (graph->prepare (48000.0, 65).wasOk());
+        std::vector<float> output (65);
+        float last = 0, residual = 0, previous = 0, error = 0;
+        // The rounded angle is stable after 28 samples. Amplify the remaining
+        // error again to expose a skipped update or an unsafe growing pole.
+        for (const auto [target, pole, frames] : { std::tuple { 0.5f, 0.5f, 28 }, { 0.5f, 0.5f, 7 },
+                                                 { 0.5f, 2.0f, 26 }, { -0.25f, -0.5f, 1 }, { -0.25f, -0.5f, 31 },
+                                                 { 0.0f, 0.5f, 29 }, { 0.0f, 0.5f, 65 } })
+        {
+            graph->setParameter ("p.target", target);
+            graph->setParameter ("p.pole", pole);
+            graph->setParameter ("p.level", 0.25f);
+            loopDistRunBlock (*graph, input.data(), output.data(), frames);
+            for (int i = 0; i < frames; ++i)
+            {
+                residual = pole * (residual + (last - target));
+                last = target;
+                error = ((previous - 0.25f) + error) * 0.5f;
+                previous = 0.25f;
+                const float angle = 1.0f + 0.25f * (target + residual);
+                const float gain = std::sin (angle) + std::cos (0.25f - error);
+                if (i == 0)
+                    EXPECT_EQ (residual, output[i]);
+                else
+                    EXPECT_NEAR (input[i] * gain + residual, output[i], 1.0e-6f) << i;
+            }
+        }
+    }
+}
+
+TEST (YdspLoopDistributionTests, EqualEndpointsDoNotProveANonlinearControlIsConstant)
+{
+    const auto source = loopDistPatch (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            input parameter float target = 0.0, gain = 0.0;
+            state float last, previous, residual = 1.0;
+            process {
+                residual = 0.5 * ((last - target) + residual);
+                last = target;
+                let u = residual * (0.5 - residual);
+                out = in + sin (u) + previous;
+                previous = gain;
+            }
+        }
+    )YDSP");
+    YdspCompiler compiler;
+    YdspCompileOptions options;
+    options.fastMath = false;
+    options.optimizationTier = YdspOptimizationTier::aggressive;
+    auto graph = loopDistCompileGraph (source, compiler, options);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (48000.0, 3).wasOk());
+    const float input[3] {};
+    float output[3] {};
+    loopDistRunBlock (*graph, input, output, 3);
+    EXPECT_EQ (0.0f, output[0]);
+    EXPECT_NEAR (std::sin (0.0625f), output[1], 1.0e-7f);
+    EXPECT_NEAR (std::sin (0.046875f), output[2], 1.0e-7f);
 }
 
 TEST (YdspLoopDistributionTests, SettledAnglesKeepTableReadsAndIntegerPhaseInSampleOrder)

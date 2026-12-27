@@ -34,7 +34,7 @@ enum class YdspOptimizationTier
 {
     baseline,
     automatic,
-    aggressive /**< Also consider scheduling independent state updates together in large banks. */
+    aggressive /**< Also consider scheduling independent state updates together and reusing rounded control values. */
 };
 
 //==============================================================================
