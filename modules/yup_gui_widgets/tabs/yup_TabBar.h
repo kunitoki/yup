@@ -240,7 +240,7 @@ public:
     /** Returns the area the tabs are laid out in, inside the track. */
     Rectangle<float> getTabArea() const;
 
-    /** Returns true if the bar has the keyboard focus and was last used from the keyboard. */
+    /** Returns true while the bar has keyboard focus, including after a click. */
     bool isFocusIndicatorVisible() const;
 
     //==============================================================================
@@ -392,7 +392,6 @@ private:
     String overflowText { "More" };
     double animationDuration = 0.18;
     float scrollOffset = 0.0f;
-    bool keyboardNavigated = false;
 
     PopupMenu::Ptr overflowMenu;
     bool dismissingMenuFromMouseDown = false;

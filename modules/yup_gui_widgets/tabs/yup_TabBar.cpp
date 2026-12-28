@@ -469,7 +469,7 @@ Rectangle<float> TabBar::getTabArea() const
 
 bool TabBar::isFocusIndicatorVisible() const
 {
-    return keyboardNavigated && hasKeyboardFocus();
+    return hasKeyboardFocus();
 }
 
 //==============================================================================
@@ -550,9 +550,6 @@ bool TabBar::keyDown (const KeyPress& key, const Point<float>& position)
     else
         return false;
 
-    keyboardNavigated = true;
-    repaint();
-
     if (target >= 0)
         setSelectedTab (getTabId (target));
 
@@ -582,13 +579,11 @@ bool TabBar::mouseWheel (const MouseEvent& event, const MouseWheelData& wheelDat
 
 void TabBar::focusGained()
 {
-    keyboardNavigated = true;
     repaint();
 }
 
 void TabBar::focusLost()
 {
-    keyboardNavigated = false;
     repaint();
 }
 
@@ -596,9 +591,6 @@ void TabBar::focusLost()
 void TabBar::buttonMouseDown (TabButton& button, const MouseEvent& event)
 {
     press.reset();
-
-    if (std::exchange (keyboardNavigated, false))
-        repaint();
 
     if (&button == overflowTabButton.get())
     {

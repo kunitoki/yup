@@ -113,8 +113,8 @@ overflow button cannot be dragged.
 The bar takes the keyboard focus when clicked. The arrow keys along the bar
 (Left and Right, or Up and Down for a vertical bar) select the previous or next
 enabled tab, wrapping around at the ends. Home and End select the first and the
-last enabled tab. After keyboard navigation, the theme draws a focus ring
-until the bar is clicked or loses the focus.
+last enabled tab. The theme draws a focus ring whenever the bar has keyboard
+focus, whether it was clicked or reached with the keyboard.
 
 ## Tab component
 

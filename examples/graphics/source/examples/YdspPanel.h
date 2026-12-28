@@ -66,7 +66,6 @@ public:
                     slider.setSkewFactorFromMidpoint (*info.midValue);
 
                 slider.setDefaultValue (info.defaultValue);
-                slider.setClickingGrabFocus (false);
             });
         }
 

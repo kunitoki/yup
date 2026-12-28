@@ -106,6 +106,10 @@ public:
         cancelPendingUpdate();
     }
 
+#if YUP_EMSCRIPTEN
+    AudioWorkletAudioIODevice* worklet = nullptr;
+#endif
+
 private:
     void audioDeviceIOCallbackWithContext (const float* const* ins,
                                            int numIns,
@@ -1126,7 +1130,10 @@ void AudioDeviceManager::audioDeviceIOCallbackInt (const float* const* inputChan
 
     if (callbacks.size() > 0)
     {
-#if ! defined(__EMSCRIPTEN__)
+#if YUP_EMSCRIPTEN
+        const auto highResolution = yupAudioWorkletHasPerformanceClock();
+        const auto startTime = yupAudioWorkletNow (highResolution);
+#else
         AudioProcessLoadMeasurer::ScopedTimer timer (loadMeasurer, numSamples);
 #endif
 
@@ -1158,6 +1165,20 @@ void AudioDeviceManager::audioDeviceIOCallbackInt (const float* const* inputChan
                             dst[j] += src[j];
             }
         }
+
+#if YUP_EMSCRIPTEN
+        if (startTime >= 0.0 && numSamples > 0)
+        {
+            const auto elapsedMs = yupAudioWorkletNow (highResolution) - startTime;
+            if (elapsedMs >= 0.0)
+            {
+                if (auto* worklet = callbackHandler->worklet)
+                    worklet->reportCallbackLoad (elapsedMs, numSamples, highResolution, loadMeasurer);
+                else
+                    loadMeasurer.registerRenderTime (elapsedMs, numSamples);
+            }
+        }
+#endif
     }
     else
     {
@@ -1194,6 +1215,10 @@ void AudioDeviceManager::audioDeviceAboutToStartInt (AudioIODevice* const device
     {
         const AudioLockType::ScopedLockType sl (audioCallbackLock);
 
+#if YUP_EMSCRIPTEN
+        callbackHandler->worklet = dynamic_cast<AudioWorkletAudioIODevice*> (device);
+#endif
+
         // Sized here so the audio callback, which resizes it only when the block grows, never allocates.
         tempBuffer.setSize (jmax (1, device->getActiveOutputChannels().countNumberOfSetBits()),
                             jmax (1, device->getCurrentBufferSizeSamples()),
@@ -1213,6 +1238,10 @@ void AudioDeviceManager::audioDeviceStoppedInt()
     sendChangeMessage();
 
     const AudioLockType::ScopedLockType sl (audioCallbackLock);
+
+#if YUP_EMSCRIPTEN
+    callbackHandler->worklet = nullptr;
+#endif
 
     loadMeasurer.reset();
 

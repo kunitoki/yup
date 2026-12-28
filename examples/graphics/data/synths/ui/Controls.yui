@@ -20,6 +20,7 @@ drawing Encoder {
     let face: pressed ? palette.surface : palette.surfaceRaised;
     let h: clamp (bounds.height * 0.13, 10, 15);
 
+    rect { bounds: bounds.reduced (1); cornerRadius: 5; stroke: light; strokeWidth: 2; opacity: focused ? 1 : 0; }
     arc { center: c; radius: r; from: start; to: 405deg; stroke: palette.outline; strokeWidth: weight; cap: StrokeCap.round; }
     arc { center: c; radius: r; from: start; to: angle; stroke: light; strokeWidth: weight; cap: StrokeCap.round; }
     circle { center: c.translated (0, 2); radius: r * 0.81; fill: #00000048; feather: 3; }
@@ -45,6 +46,7 @@ drawing Channel {
     let high: bounds.y + 25;
     let y: lerp (low, high, normalized);
     let fontSize: clamp (bounds.height * 0.13, 10, 15);
+    rect { bounds: bounds.reduced (1); cornerRadius: 5; stroke: palette.accent; strokeWidth: 2; opacity: focused ? 1 : 0; }
     line { from: point (x, low); to: point (x, high); stroke: palette.background; strokeWidth: 8; cap: StrokeCap.round; }
     line { from: point (x, low); to: point (x, y); stroke: palette.accent; strokeWidth: 4; cap: StrokeCap.round; }
     repeat i in 0 .. 11 {

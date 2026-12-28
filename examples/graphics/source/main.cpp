@@ -814,8 +814,43 @@ public:
             g.drawImage (image, logoBounds);
     }
 
+#if YUP_EXAMPLE_GRAPHICS_DEMO_YdspSynths && YUP_MODULE_AVAILABLE_yup_dsp_jit
+    YdspSynthDemo* getActiveSynthDemo() const
+    {
+        return dynamic_cast<YdspSynthDemo*> (components[currentDemo]);
+    }
+
+    bool keyUp (const yup::KeyPress& keys, const yup::Point<float>&) override
+    {
+        auto* synth = getActiveSynthDemo();
+        return synth != nullptr && synth->handleNoteKey (keys, false);
+    }
+
+    void focusLost() override
+    {
+        if (auto* synth = getActiveSynthDemo())
+            synth->releaseKeyPressNotes();
+    }
+
+    void focusOfChildComponentChanged (yup::Component* child, yup::FocusChangeType) override
+    {
+        // A modal popup keeps key releases from reaching the window.
+        auto* peer = getNativeComponent();
+        if (peer == nullptr || ! child->isFocused() || &peer->getFocusBoundary() != child)
+            return;
+
+        if (auto* synth = getActiveSynthDemo())
+            synth->releaseKeyPressNotes();
+    }
+#endif
+
     bool keyDown (const yup::KeyPress& keys, const yup::Point<float>& position) override
     {
+#if YUP_EXAMPLE_GRAPHICS_DEMO_YdspSynths && YUP_MODULE_AVAILABLE_yup_dsp_jit
+        if (auto* synth = getActiveSynthDemo(); synth != nullptr && synth->handleNoteKey (keys, true))
+            return true;
+#endif
+
         switch (keys.getKey())
         {
             case yup::KeyPress::escapeKey:

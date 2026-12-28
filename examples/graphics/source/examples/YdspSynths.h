@@ -169,7 +169,6 @@ public:
         , idleColour (idleColour)
     {
         setOpaque (false);
-        setClickingGrabFocus (false);
     }
 
     void paintButton (yup::Graphics& g) override
@@ -183,11 +182,13 @@ public:
         g.setFillColor (backgroundColour);
         g.fillRoundedRect (bounds, 8.0f);
 
-        if (isButtonOver() || isButtonDown())
+        const bool focused = hasKeyboardFocus();
+        if (focused || isButtonOver() || isButtonDown())
         {
-            g.setStrokeColor (isButtonDown() ? paletteGlowColor() : paletteEdgeColor());
-            g.setStrokeWidth (1.0f);
-            g.strokeRoundedRect (bounds, 8.0f);
+            const auto width = focused ? 2.0f : 1.0f;
+            g.setStrokeColor (focused || isButtonDown() ? paletteGlowColor() : paletteEdgeColor());
+            g.setStrokeWidth (width);
+            g.strokeRoundedRect (bounds.reduced (width * 0.5f), 8.0f);
         }
 
         auto iconColour = isEnabled()
@@ -256,7 +257,6 @@ public:
         auto font = yup::ApplicationTheme::getGlobalTheme()->getDefaultFont();
 
         performanceTabButton = std::make_unique<YdspIconButton> (YUP_ICON_KEYBOARD, paletteRaisedColor());
-        performanceTabButton->setClickingGrabFocus (false);
         performanceTabButton->onClick = [this]
         {
             setEditorTabActive (false);
@@ -264,7 +264,6 @@ public:
         addAndMakeVisible (*performanceTabButton);
 
         editorTabButton = std::make_unique<YdspIconButton> (YUP_ICON_PENCIL, paletteRaisedColor());
-        editorTabButton->setClickingGrabFocus (false);
         editorTabButton->onClick = [this]
         {
             setEditorTabActive (true);
@@ -280,7 +279,6 @@ public:
         addAndMakeVisible (*brandLabel);
 
         synthCombo = std::make_unique<yup::ComboBox> ("Synth");
-        synthCombo->setWantsKeyboardFocus (false);
         synthCombo->onSelectedItemChanged = [this]
         {
             selectSynth (synthCombo->getSelectedId() - 1);
@@ -292,7 +290,6 @@ public:
         volumeSlider = std::make_unique<yup::Slider> (yup::Slider::LinearHorizontal, "Volume");
         volumeSlider->setRange ({ 0.0, 1.0 });
         volumeSlider->setValue (0.5);
-        volumeSlider->setClickingGrabFocus (false);
         volumeSlider->onValueChanged = [this] (double value)
         {
             masterVolume = static_cast<float> (value);
@@ -310,8 +307,6 @@ public:
         clearButton->onClick = [this]
         {
             keyboardState.allNotesOff (0);
-
-            focusActiveTab();
         };
         addAndMakeVisible (*clearButton);
 
@@ -553,6 +548,16 @@ public:
         focusActiveTab();
     }
 
+    bool handleNoteKey (const yup::KeyPress& key, bool isDown)
+    {
+        return keyboardComponent.isShowing() && keyboardComponent.handleNoteKey (key, isDown);
+    }
+
+    void releaseKeyPressNotes()
+    {
+        keyboardComponent.releaseKeyPressNotes();
+    }
+
     void refreshDisplay (double)
     {
 #if YUP_EMSCRIPTEN
@@ -748,7 +753,6 @@ private:
     void createMidiInputCombo()
     {
         midiInputCombo = std::make_unique<yup::ComboBox> ("MIDI In");
-        midiInputCombo->setWantsKeyboardFocus (false);
         midiInputCombo->onSelectedItemChanged = [this]
         {
             const int index = midiInputCombo->getSelectedId() - 1;
@@ -834,7 +838,6 @@ private:
             slider->setRange (minValue, maxValue, stepSize);
             slider->setValue (initialValue, yup::dontSendNotification);
             slider->setDefaultValue (initialValue);
-            slider->setClickingGrabFocus (false);
             addAndMakeVisible (*slider);
 
             return slider;
@@ -1147,7 +1150,8 @@ private:
         dumpAsmButton->setVisible (showingEditorTab);
         diagnosticsEditor->setVisible (showingEditorTab && hasCompileError);
         resized();
-        focusActiveTab();
+        if (! hasFocusWithin() || (showingEditorTab && hasCompileError))
+            focusActiveTab();
         repaint();
     }
 
@@ -1225,7 +1229,6 @@ private:
             slider->setDefaultValue (info.defaultValue);
             slider->setNumDecimalPlacesToDisplay (3);
             slider->setValue (current, yup::dontSendNotification);
-            slider->setClickingGrabFocus (false);
             slider->setColor (yup::Slider::Style::trackColorId, paletteEdgeColor());
             slider->setColor (yup::Slider::Style::thumbColorId, accentColor);
             slider->setColor (yup::Slider::Style::thumbOverColorId, paletteGlowSoftColor());
@@ -1451,7 +1454,6 @@ private:
     void createSynthNavButtons()
     {
         patchPrevButton = std::make_unique<YdspIconButton> (YUP_ICON_CHEVRON_LEFT, paletteRaisedColor());
-        patchPrevButton->setClickingGrabFocus (false);
         patchPrevButton->onClick = [this]
         {
             const int current = synthCombo->getSelectedId() - 1;
@@ -1461,7 +1463,6 @@ private:
         addAndMakeVisible (*patchPrevButton);
 
         patchNextButton = std::make_unique<YdspIconButton> (YUP_ICON_CHEVRON_RIGHT, paletteRaisedColor());
-        patchNextButton->setClickingGrabFocus (false);
         patchNextButton->onClick = [this]
         {
             const int current = synthCombo->getSelectedId() - 1;
@@ -1490,17 +1491,14 @@ private:
     void createEffectInputControls()
     {
         inputSourceCombo = std::make_unique<yup::ComboBox> ("Input Source");
-        inputSourceCombo->setWantsKeyboardFocus (false);
         inputSourceCombo->addItem ("Input: Test Tone", 1);
         inputSourceCombo->addItem ("Input: Drum Loop", 2);
         inputSourceCombo->addItem ("Input: Audio Device", 3);
         inputSourceCombo->onSelectedItemChanged = [this]
         {
             setEffectInputSource (inputSourceCombo->getSelectedId());
-            focusActiveTab();
         };
         inputSourceCombo->setSelectedItemIndex (1, yup::dontSendNotification); // Drum Loop
-        inputSourceCombo->setClickingGrabFocus (false);
         addChildComponent (*inputSourceCombo);
     }
 
@@ -1523,28 +1521,22 @@ private:
     void createParamPageControls()
     {
         paramPrevButton = std::make_unique<YdspIconButton> (YUP_ICON_CHEVRON_LEFT);
-        paramPrevButton->setClickingGrabFocus (false);
         paramPrevButton->onClick = [this]
         {
             paramPageIndex = std::max (0, paramPageIndex - 1);
 
             resized();
             repaint();
-
-            focusActiveTab();
         };
         addAndMakeVisible (*paramPrevButton);
 
         paramNextButton = std::make_unique<YdspIconButton> (YUP_ICON_CHEVRON_RIGHT);
-        paramNextButton->setClickingGrabFocus (false);
         paramNextButton->onClick = [this]
         {
             paramPageIndex = std::min (paramPageCount - 1, paramPageIndex + 1);
 
             resized();
             repaint();
-
-            focusActiveTab();
         };
         addAndMakeVisible (*paramNextButton);
 

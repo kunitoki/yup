@@ -837,10 +837,18 @@ TEST_F (AudioDeviceManagerTests, GetCpuUsage)
     initialiseManager (manager);
     manager.initialiseWithDefaultDevices (2, 2);
 
-    // CPU usage should be between 0 and 1
-    double cpuUsage = manager.getCpuUsage();
-    EXPECT_GE (cpuUsage, 0.0);
-    EXPECT_LE (cpuUsage, 1.0);
+    auto* device = dynamic_cast<MockDevice*> (manager.getCurrentAudioDevice());
+    ASSERT_NE (device, nullptr);
+    EXPECT_EQ (0.0, manager.getCpuUsage());
+
+    MockCallback callback;
+    callback.callback = [] { Thread::sleep (2); };
+    manager.addAudioCallback (&callback);
+    device->processBlock();
+    manager.removeAudioCallback (&callback);
+
+    EXPECT_GT (manager.getCpuUsage(), 0.0);
+    EXPECT_LE (manager.getCpuUsage(), 1.0);
 }
 
 // ==============================================================================

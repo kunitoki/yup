@@ -1,189 +1,299 @@
-<img src="./backdrop.jpg" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/_static/images/backdrop.jpg">
+  <img src="./docs/_static/images/backdrop_light.jpg" alt="YUP logo with a flowing blue and violet wireframe ribbon" width="100%">
+</picture>
 
-# YUP! The modern framework optimized for realtime audio and GPU-native creative software
+# YUP! Graphics, multimedia and real-time audio in C++20
 
-YUP is a C++20 framework for building native applications, audio tools, and audio plugins with one codebase across desktop, mobile, and the web. It combines permissively licensed JUCE7-derived foundations with modern rendering through the open source [Rive](https://rive.app/) renderer and YUP's own evolving graphics, GUI, DSP, audio graph, and plugin layers.
+YUP is a modular C++20 framework for building interactive applications on **Windows, macOS, Linux, iOS, Android and the web**. Draw GPU-accelerated interfaces, animate 3D scenes, process images or build audio plugins. Use each part independently or combine them in one application.
+
+<p align="center">
+  <a href="#platform-support">
+    <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows11/windows11-original.svg" width="48" height="48" alt="Windows">&emsp;
+    <img src="https://cdn.simpleicons.org/apple/858585" width="48" height="48" alt="macOS">&emsp;
+    <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/linux/linux-original.svg" width="48" height="48" alt="Linux">&emsp;
+    <img src="https://cdn.simpleicons.org/ios/858585" width="48" height="48" alt="iOS">&emsp;
+    <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/android/android-original.svg" width="48" height="48" alt="Android">&emsp;
+    <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/wasm/wasm-original.svg" width="48" height="48" alt="WebAssembly">
+  </a>
+</p>
+
+[**Start a project**](#start-a-project) · [Documentation](https://yup.readthedocs.io/en/latest/) · [Examples](#example-gallery) · [Platform support](#platform-support) · [Build from source](#build-from-source)
 
 [![CI](https://github.com/kunitoki/yup/actions/workflows/ci.yml/badge.svg)](https://github.com/kunitoki/yup/actions/workflows/ci.yml)
-[![Coverage Job](https://github.com/kunitoki/yup/actions/workflows/coverage.yml/badge.svg)](https://github.com/kunitoki/yup/actions/workflows/coverage.yml)
 [![Coverage Report](https://codecov.io/gh/kunitoki/yup/branch/main/graph/badge.svg?token=IO71C3DR1A)](https://codecov.io/gh/kunitoki/yup)
 [![Documentation](https://app.readthedocs.org/projects/yup/badge/?version=latest)](https://yup.readthedocs.io/en/latest)
-[![Top Language](https://img.shields.io/github/languages/top/kunitoki/yup)](https://github.com/kunitoki/yup)
-[![Commit Activity](https://img.shields.io/github/commit-activity/w/kunitoki/yup)](https://github.com/kunitoki/yup/commits/main)
+[![License: ISC](https://img.shields.io/badge/license-ISC-blue)](./LICENSE)
 [![Discord](https://img.shields.io/discord/1533809375762976908?logo=discord)](https://discord.gg/E6pSdcj4R)
 
-> [!WARNING]
-> YUP is under active early-stage development. APIs may change while the framework is being shaped, but the repository already contains working examples, tests, and platform builds.
+| [Try vector drawing](https://kunitoki.github.io/yup-demos/demos/yui-drawing/) | [Explore a 3D scene](https://kunitoki.github.io/yup-demos/demos/scene3d/) | [Play a synthesizer](https://kunitoki.github.io/yup-demos/demos/ydsp-synths/) |
+| :---: | :---: | :---: |
+| [![Editable vector paths](./docs/_static/images/yup_advanced_vectors.jpg)](https://kunitoki.github.io/yup-demos/demos/yui-drawing/) | [![A glTF scene with deferred lighting](./docs/_static/images/yup_deferred_renderer.jpg)](https://kunitoki.github.io/yup-demos/demos/scene3d/) | [![Analog Saw synthesizer with a playable keyboard](./docs/_static/images/yup_dsp_jit.jpg)](https://kunitoki.github.io/yup-demos/demos/ydsp-synths/) |
 
-## Why YUP?
+> [!NOTE]
+> YUP is in early development. APIs may change between releases.
 
-- **Permissive by default:** ISC-licensed project code, with dependencies chosen for liberal licensing or public-domain availability.
-- **Modern vector rendering:** GPU-backed rendering through the Rive renderer, with Metal, Direct3D, OpenGL, WebGL/WebGPU, and Vulkan.
-- **Audio-first application stack:** Audio devices, MIDI, formats, DSP, audio graph components, plugin hosting, and plugin client wrappers live in the same framework.
-- **Native and web targets:** Windows, macOS, Linux, Wasm, Android, and iOS are part of the regular CI surface.
-- **CMake-first workflow:** Use YUP as a standalone repository or bring it into your own app/plugin project with `FetchContent`.
+## What you can build
 
-## Documentation
+| Project | Building blocks | Example source |
+| --- | --- | --- |
+| Desktop and mobile apps | [Widgets](./docs/ui/widgets.md), flexible layouts, themes, gestures and a [code editor](./docs/ui/code-editor.md) | [Layout demo](./examples/graphics/source/examples/Layout.h) |
+| Illustration and animation tools | [Vector paths](./docs/graphics/drawing.md), typography, SVG, Lottie and interactive [Rive artboards](./docs/ui/artboard.md) | [Path editor](./examples/graphics/source/examples/Paths.h) |
+| Image editors | [Pixel access and image codecs](./docs/imaging/index.md), mesh deformation and GPU effects | [Image mesh](./examples/graphics/source/examples/images/ImageMeshPage.h) |
+| Interactive 3D viewers | [glTF models](./docs/3d/meshes-and-gltf.md), animation, lighting, shadows and custom materials | [Scene viewer](./examples/graphics/source/examples/Scene3D.h) |
+| Multimedia visualizers | Waveforms, [onset detection](./docs/audio/dsp/onsets.md), live spectra and scrolling spectrograms | [Spectrum analyzer](./examples/graphics/source/examples/SpectrumAnalyzer.h) |
+| Instruments and effects | [DSP](./docs/audio/dsp/index.md), MIDI, [MPE](./docs/audio/mpe.md), automation, presets and [browser audio](./docs/audio/web.md) | [Synth plugin](./examples/plugin) |
+| Plugin hosts | Audio and MIDI routing, [latency compensation](./docs/audio/audio-graph.md#latency-compensation) and [process isolation](./docs/audio/plugin-hosting.md#running-plugins-out-of-process) | [Audio graph editor](./examples/audiograph) |
 
-Start with browsing the [documentation](https://yup.readthedocs.io/).
+## Start a project
 
-## Try It
+With a C++20 compiler and CMake 3.31 or newer installed, [install the `yup` CLI](./docs/build-system/cli.md#install) and create a standalone application:
 
-- Create an app/plugin with the [`yup` CLI](https://github.com/kunitoki/yup-cli): `yup new MySynth --template plugin`
-- Find community modules in the [marketplace](https://kunitoki.github.io/yup-marketplace/), and add one with `yup add <name>`.
-- Explore the example apps: [graphics](./examples/graphics), [audio graph](./examples/audiograph), [plugin](./examples/plugin).
-- See a full plugin built with YUP: [Retrace](https://github.com/kunitoki/retrace), a spectral FM synthesiser.
-- Read the build guides: [standalone applications](./docs/build-system/building-standalone.md), [audio plugins](./docs/build-system/building-plugins.md), [module format](./docs/build-system/module-format.md).
+```sh
+yup new MyApp --template app
+cd MyApp
+yup run
+```
 
-## Screenshots
+Use `--template plugin` for an audio plugin or `--template app-plugin` to build both from the same source tree. The [CLI](https://github.com/kunitoki/yup-cli) pins dependencies in `yup.lock`, so teammates and CI can build with CMake and Git alone.
 
-<div>
-  <a href="https://kunitoki.github.io/yup-demos/demos/retrace"><img src="./docs/_static/images/yup_retrace_plugin.jpg" style="width:98%;" /></a>
-</div>
+**Already using CMake?** Add YUP with `FetchContent` and select the [modules](./docs/modules.md) your target needs. For example, an image converter can use `yup_image_formats` without a window or a GPU renderer.
 
-<div>
-  <a href="./examples/graphics/source/examples/YdspSynths.h"><img src="./docs/_static/images/yup_dsp_jit.jpg" style="width:48.75%;" /></a>
-  <a href="./examples/graphics/source/examples/AudioFile.h"><img src="./docs/_static/images/yup_waveform_onsets.jpg" style="width:48.75%;" /></a>
-</div>
+[Your first window](./docs/build-system/building-standalone.md) · [Building plugins](./docs/build-system/building-plugins.md) · [CMake API](./docs/build-system/cmake-api.md) · [Community modules](https://kunitoki.github.io/yup-marketplace/)
 
-<div>
-  <a href="./examples/graphics/source/examples/Filter.h"><img src="./docs/_static/images/yup_dsp_filter.jpg" style="width:48.75%;" /></a>
-  <a href="./examples/graphics/source/examples/Crossover.h"><img src="./docs/_static/images/yup_dsp_crossover.jpg" style="width:48.75%;" /></a>
-</div>
+## Audio Plugins
 
-<div>
-  <a href="./examples/graphics/source/examples/SpectrumAnalyzer.h"><img src="./docs/_static/images/yup_spectrum.jpg" style="width:48.75%;" /></a>
-  <a href="./examples/graphics/source/examples/SpectrumAnalyzer.h"><img src="./docs/_static/images/yup_spectrogram.jpg" style="width:48.75%;" /></a>
-</div>
+Build an instrument or effect once and share its processor, parameters and editor across plugin formats and a standalone app. The [synth example](./examples/plugin) shows how to connect MIDI input, host automation and preset recall. See the [plugin guide](./docs/build-system/building-plugins.md) for packaging and [platform support](#platform-support) for available formats.
 
-<div>
-  <a href="./examples/audiograph/"><img src="./docs/_static/images/yup_audio_graph.jpg" style="width:98%;" /></a>
-</div>
+<p align="center">
+  <a href="https://kunitoki.github.io/yup-demos/demos/retrace/"><img src="./docs/_static/images/yup_retrace_plugin.jpg" alt="Retrace spectral FM synthesizer built with YUP" width="100%"></a>
+  <br>
+  <strong>Retrace</strong> · A spectral FM synthesizer built with YUP · <a href="https://kunitoki.github.io/yup-demos/demos/retrace/">Play in the browser</a> · <a href="https://github.com/kunitoki/retrace">View source</a>
+</p>
 
-<div>
-  <a href="./examples/graphics/source/examples/Scene3D.h"><img src="./docs/_static/images/yup_deferred_renderer.jpg" style="width:48.75%;" /></a>
-  <a href="./examples/graphics/source/examples/Pbr.h"><img src="./docs/_static/images/yup_rhi_pbr.jpg" style="width:48.75%;" /></a>
-</div>
+To [host plugins](./docs/audio/plugin-hosting.md) in your own application, explore the [audio graph editor](./examples/audiograph). It lets you connect processors and route audio and MIDI between them.
 
-<div>
-  <a href="./examples/graphics/source/examples/SpinningCube.h"><img src="./docs/_static/images/yup_rhi_cube.jpg" style="width:48.75%;" /></a>
-  <a href="./examples/graphics/source/examples/FluidSimulation.h"><img src="./docs/_static/images/yup_rhi_fluid.jpg" style="width:48.75%;" /></a>
-</div>
+## Graphics and multimedia
 
-<div>
-  <a href="./examples/graphics/source/examples/Component3D.h"><img src="./docs/_static/images/yup_3d_components.jpg" style="width:48.75%;" /></a>
-  <a href="./examples/graphics/source/examples/Shaders.h"><img src="./docs/_static/images/yup_shaders.jpg" style="width:48.75%;" /></a>
-</div>
+The same component can draw a 2D interface, display a live visualization or act as the screen of a 3D model. In the [3D components example](./examples/graphics/source/examples/Component3D.h), YUP renders the interface into a texture and maps pointer input back to the controls. You can drag a slider on the model without writing a separate 3D input handler.
 
-<div>
-  <a href="./examples/graphics/source/examples/Paths.h"><img src="./docs/_static/images/yup_advanced_vectors.jpg" style="width:48.75%;" /></a>
-  <a href="./examples/graphics/source/examples/Artboard.h"><img src="./docs/_static/images/yup_rive_artboard.jpg" style="width:48.75%;" /></a>
-</div>
+<p align="center">
+  <a href="./docs/3d/components-in-a-scene.md"><img src="./docs/_static/images/yup_3d_components.jpg" alt="Interactive controls on the screen of a 3D computer model" width="48%"></a>
+  <a href="./examples/graphics/source/examples/SpectrumAnalyzer.h"><img src="./docs/_static/images/yup_spectrogram.jpg" alt="A scrolling spectrogram showing how frequency content changes over time" width="48%"></a>
+</p>
 
-<div>
-  <a href="./examples/graphics/source/examples/Svg.h"><img src="./docs/_static/images/yup_svg_tiger.jpg" style="width:24.25%;" /></a>
-  <a href="./examples/graphics/source/examples/Svg.h"><img src="./docs/_static/images/yup_svg_lambo.jpg" style="width:24.25%;" /></a>
-  <a href="./examples/graphics/source/examples/Svg.h"><img src="./docs/_static/images/yup_svg_yellow_car.jpg" style="width:24.25%;" /></a>
-  <a href="./examples/graphics/source/examples/Svg.h"><img src="./docs/_static/images/yup_svg_scimitar.jpg" style="width:24.25%;" /></a>
-</div>
+For a visualization like the [spectrogram](./examples/graphics/source/examples/SpectrumAnalyzer.h), combine audio analysis with [image drawing](./docs/imaging/drawing.md). For custom shaders, render passes or compute workloads, use the [rendering hardware interface](./docs/graphics/rhi/index.md) directly.
 
-<div>
-  <a href="./examples/graphics/source/examples/Widgets.h"><img src="./docs/_static/images/yup_widgets.jpg" style="width:48.75%;" /></a>
-  <a href="./examples/graphics/source/examples/Themes.h"><img src="./docs/_static/images/yup_themes.jpg" style="width:48.75%;" /></a>
-</div>
+## YUI: declarative interfaces and 3D scenes
 
-<div>
-  <a href="./examples/graphics/source/examples/CodeEditor.h"><img src="./docs/_static/images/yup_code_editor.jpg" style="width:48.75%;" /></a>
-  <a href="./examples/graphics/source/examples/PaintProfiler.h"><img src="./docs/_static/images/yup_component_profiler.jpg" style="width:48.75%;" /></a>
-</div>
+[YUI](./docs/ui/yui/index.md) describes the same component tree you can build in C++. A `.yui` file can define a single reusable widget, a complete window or a [3D scene](./docs/ui/yui/scenes.md).
 
-<div>
-  <a href="./examples/graphics/source/examples/Layout.h"><img src="./docs/_static/images/yup_flex_grid_layouts.jpg" style="width:48.75%;" /></a>
-  <a href="./examples/graphics/source/examples/ComponentEffects.h"><img src="./docs/_static/images/yup_component_effects.jpg" style="width:48.75%;" /></a>
-</div>
+<p align="center">
+  <a href="https://github.com/kunitoki/ceezy"><img src="./docs/_static/images/yup_ceezy_plugin.jpg" alt="Ceezy in Perform mode, with a 3D control panel, envelope sliders and playable keyboard" width="100%"></a>
+  <br>
+  <a href="https://github.com/kunitoki/ceezy"><strong>Ceezy</strong></a> · A phase distortion synthesizer with a 3D front panel · <a href="https://github.com/kunitoki/ceezy/blob/main/ui/ceezy.yui">View the YUI source</a>
+</p>
 
-<div>
-  <a href="./examples/graphics/source/examples/images/ImageMeshPage.h"><img src="./docs/_static/images/yup_image_mesh.jpg" style="width:48.75%;" /></a>
-  <a href="./examples/graphics/source/examples/ListBox.h"><img src="./docs/_static/images/yup_list_box.jpg" style="width:48.75%;" /></a>
-</div>
-
-<div>
-  <a href="./examples/graphics/source/examples/ColorLab.h"><img src="./docs/_static/images/yup_gradient_editor.jpg" style="width:48.75%;" /></a>
-  <a href="./examples/graphics/source/examples/Lottie.h"><img src="./docs/_static/images/yup_lottie.jpg" style="width:48.75%;" /></a>
-</div>
-
-<div>
-  <a href="./examples/graphics/source/examples/Emoji.h"><img src="./docs/_static/images/yup_emojis.jpg" style="width:48.75%;" /></a>
-  <a href="./examples/graphics/source/examples/TouchTrails.h"><img src="./docs/_static/images/yup_multitouch.jpg" style="width:48.75%;" /></a>
-</div>
+The [desktop hot reload](./docs/ui/yui/hot-reload.md) feature lets you edit a running interface without rebuilding the app. If a change fails to parse, the last working layout stays on screen.
 
 <details>
-<summary>Coverage drilldown</summary>
+<summary><strong>YUI example:</strong> define one rotary control and reuse it three times</summary>
 
-[![Coverage Drilldown](https://codecov.io/gh/kunitoki/yup/graphs/tree.svg?token=IO71C3DR1A)](https://codecov.io/gh/kunitoki/yup)
+```yui
+component LabeledKnob : Column {
+    property label: string = "VALUE";
+    property alias value <=> dial.value;
+
+    align: LayoutAlignment.stretch;
+    gap: 4;
+
+    Slider { id: dial; sliderType: SliderType.rotaryVerticalDrag; flexGrow: 1; }
+    Label  { text: root.label; justification: Justification.center; preferredHeight: 18; }
+}
+
+Row {
+    justify: LayoutJustification.center;
+    gap: 24;
+
+    LabeledKnob { label: "CUTOFF";    value: 0.7; preferredWidth: 90; }
+    LabeledKnob { label: "RESONANCE"; value: 0.3; preferredWidth: 90; }
+    LabeledKnob { label: "DRIVE";     value: 0.5; preferredWidth: 90; }
+}
+```
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/_static/images/ui/yui/documents_composite_dark.jpg">
+    <img src="./docs/_static/images/ui/yui/documents_composite_light.jpg" alt="Three rotary controls labeled Cutoff, Resonance and Drive" width="560">
+  </picture>
+</p>
+
+The `<=>` alias works both ways: drag the dial to change `value`, or set `value` to move the dial.
+
+[Open the `.yui` source](./examples/docsimg/figures/ui/yui/documents_composite.yui) | [Try custom knob drawings](https://kunitoki.github.io/yup-demos/demos/yui-drawing/)
 
 </details>
 
-## Project Status
+## YDSP: real-time audio processing
 
-YUP is usable for experimentation, examples, prototypes, and contributors who are comfortable with a fast-moving framework. The areas most ready for feedback are:
+Write audio processors in C++ or use [YDSP](./docs/audio/ydsp/index.md) to describe a signal path. A `processor` generates or transforms sound. A `graph` connects processors, from a single effect to a polyphonic instrument.
 
-- graphics and GUI rendering across desktop and Wasm;
-- DSP and audio analysis components;
-- audio graph editing and visualization;
-- CLAP/VST3 plugin creation and hosting;
-- documentation, examples, and platform coverage.
+<p align="center">
+  <a href="https://kunitoki.github.io/yup-demos/demos/ydsp-synths/"><img src="./docs/_static/images/yup_dsp_jit.jpg" alt="Analog Saw with filter and envelope controls above a playable keyboard" width="100%"></a>
+  <br>
+  <strong>Analog Saw</strong> · <a href="https://kunitoki.github.io/yup-demos/demos/ydsp-synths/">Play and edit in the browser</a> · <a href="./examples/graphics/data/synths/AnalogSaw.ydsp">View the YDSP patch</a>
+</p>
 
+<details>
+<summary><strong>YDSP example:</strong> edit an eight-voice synth in the browser</summary>
 
-## Supported Platforms
-| **Windows**        | **macOS**          | **Linux**          | **WASM**           | **Android**        | **iOS**            |
-|:------------------:|:------------------:|:------------------:|:------------------:|:------------------:|:------------------:|
-| :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: |
+[Open the synth](https://kunitoki.github.io/yup-demos/demos/ydsp-synths/), click to enable audio and select **Analog Saw**. Play a note and sweep **Cutoff**. The [YUI panel](./examples/graphics/data/synths/ui/AnalogSaw.yui) binds the dial to `params.voices_cutoff`, which the [demo](./examples/graphics/source/examples/YdspPanel.h) maps to the `voices.cutoff` filter parameter.
 
+This excerpt from [AnalogSaw.ydsp](./examples/graphics/data/synths/AnalogSaw.ydsp) sends MIDI to eight voices, each with seven detuned saws. The full patch defines `SawVoice` and imports the distortion and master bus.
 
-## Supported Rendering Backends
-|                          | **Windows**        | **macOS**          | **Linux**          | **WASM**           | **Android**               | **iOS**               |
-|--------------------------|:------------------:|:------------------:|:------------------:|:------------------:|:-------------------------:|:---------------------:|
-| **OpenGL 4.2**           | :white_check_mark: |                    | :white_check_mark: |                    |                           |                       |
-| **OpenGL ES3.1**         |                    |                    | :construction:     |                    | :white_check_mark:        |                       |
-| **WebGL2 (GLES3.1)**     |                    |                    |                    | :white_check_mark: |                           |                       |
-| **Metal**                |                    | :white_check_mark: |                    |                    |                           | :white_check_mark:    |
-| **Direct3D 11**          | :white_check_mark: |                    |                    |                    |                           |                       |
-| **Vulkan**               | :construction:     |                    | :construction:     |                    | :white_check_mark:        |                       |
-| **WebGPU**               |                    |                    |                    | :white_check_mark: |                           |                       |
+```ydsp
+graph AnalogSaw {
+    input event midi;
+    output stream out;
 
+    node voices = SawVoice[8] [[ mode: poly, stealing: oldest ]];
+    node distortion = fx.Distortion (drive = 1.0, tone = 0.45, mix = 0.35);
 
-## Supported Audio Backends
-|                  | **Windows**        | **macOS**          | **Linux**          | **WASM**           | **Android**               | **iOS**               |
-|------------------|:------------------:|:------------------:|:------------------:|:------------------:|:-------------------------:|:---------------------:|
-| **CoreAudio**    |                    | :white_check_mark: |                    |                    |                           | :white_check_mark:    |
-| **ASIO**         | :white_check_mark: |                    |                    |                    |                           |                       |
-| **DirectSound**  | :white_check_mark: |                    |                    |                    |                           |                       |
-| **WASAPI**       | :white_check_mark: |                    |                    |                    |                           |                       |
-| **ALSA**         |                    |                    | :white_check_mark: |                    |                           |                       |
-| **JACK**         | :white_check_mark: | :white_check_mark: | :white_check_mark: |                    |                           |                       |
-| **Oboe**         |                    |                    |                    |                    | :white_check_mark:        |                       |
-| **OpenSL**       |                    |                    |                    |                    | :white_check_mark:        |                       |
-| **AudioWorklet** |                    |                    |                    | :white_check_mark: |                           |                       |
+    node master = bus.MasterBus (threshold = -24.0, reverbMix = 0.18);
 
+    connection {
+        midi -> voices.midi;
 
-## Supported Plugin Formats
-|             | **CLAP**           | **VST3**           | **VST2**           | **AUv3**           | **AUv2**                  | **AAX**               | **LV2**               |
-|-------------|:------------------:|:------------------:|:------------------:|:------------------:|:-------------------------:|:---------------------:|:---------------------:|
-| **Windows** | :white_check_mark: | :white_check_mark: |                    |                    |                           | :construction:        | :construction:        |
-| **macOS**   | :white_check_mark: | :white_check_mark: |                    | :white_check_mark: | :white_check_mark:        | :construction:        | :white_check_mark:        |
-| **Linux**   | :construction:     | :construction:     |                    |                    |                           |                       | :construction:        |
+        voices.out -> distortion.in;
+        distortion.out -> master.in;
+        master.out -> out;
+    }
+}
+```
 
+Click the pencil to open the editor, change `mix = 0.35` to `mix = 1.0` and press **Compile**. Play another note to hear the distortion without the dry signal. If the patch fails to compile, the previous one keeps playing.
 
-## Supported Plugin Hosting Formats
-|             | **CLAP**           | **VST3**           | **VST2**           | **AUv3**           | **AUv2**                  | **AAX**               | **LV2**               |
-|-------------|:------------------:|:------------------:|:------------------:|:------------------:|:-------------------------:|:---------------------:|:---------------------:|
-| **Windows** | :white_check_mark: | :white_check_mark: |                    |                    |                           |                       |                       |
-| **macOS**   | :white_check_mark: | :white_check_mark: |                    | :construction:     | :white_check_mark:        |                       |                       |
-| **Linux**   | :construction:     | :construction:     |                    |                    |                           |                       |                       |
+</details>
 
+## Example gallery
 
-## Supported Sound Formats
+Select a screenshot to open its source. To run the examples locally, see [Build from source](#build-from-source).
+
+<details>
+<summary><strong>Audio analysis, synthesis and plugin hosting</strong></summary>
+
+<div>
+  <a href="./examples/graphics/source/examples/YdspSynths.h"><img src="./docs/_static/images/yup_dsp_jit_2.jpg" alt="YDSP synthesizer and keyboard" width="48%"></a>
+  <a href="./examples/graphics/source/examples/AudioFile.h"><img src="./docs/_static/images/yup_waveform_onsets.jpg" alt="Audio waveform with detected onsets" width="48%"></a>
+</div>
+
+<div>
+  <a href="./examples/graphics/source/examples/Filter.h"><img src="./docs/_static/images/yup_dsp_filter.jpg" alt="Filter frequency response" width="48%"></a>
+  <a href="./examples/graphics/source/examples/Crossover.h"><img src="./docs/_static/images/yup_dsp_crossover.jpg" alt="Linkwitz-Riley crossover bands" width="48%"></a>
+</div>
+
+<div>
+  <a href="./examples/graphics/source/examples/SpectrumAnalyzer.h"><img src="./docs/_static/images/yup_spectrum.jpg" alt="Realtime spectrum analyzer" width="48%"></a>
+  <a href="./examples/graphics/source/examples/SpectrumAnalyzer.h"><img src="./docs/_static/images/yup_spectrogram.jpg" alt="Scrolling spectrogram" width="48%"></a>
+</div>
+
+<div>
+  <a href="./examples/audiograph/"><img src="./docs/_static/images/yup_audio_graph.jpg" alt="Audio graph editor with connected processor nodes" width="98%"></a>
+</div>
+
+</details>
+
+<details>
+<summary><strong>3D rendering, shaders, vector graphics and SVG</strong></summary>
+
+<div>
+  <a href="./examples/graphics/source/examples/Scene3D.h"><img src="./docs/_static/images/yup_deferred_renderer.jpg" alt="glTF scene with deferred rendering" width="48%"></a>
+  <a href="./examples/graphics/source/examples/Pbr.h"><img src="./docs/_static/images/yup_rhi_pbr.jpg" alt="Spheres with physically based materials" width="48%"></a>
+</div>
+
+<div>
+  <a href="./examples/graphics/source/examples/SpinningCube.h"><img src="./docs/_static/images/yup_rhi_cube.jpg" alt="Spinning cube" width="48%"></a>
+  <a href="./examples/graphics/source/examples/FluidSimulation.h"><img src="./docs/_static/images/yup_rhi_fluid.jpg" alt="GPU fluid simulation" width="48%"></a>
+</div>
+
+<div>
+  <a href="./examples/graphics/source/examples/Component3D.h"><img src="./docs/_static/images/yup_3d_components.jpg" alt="Interactive UI components on a 3D model" width="48%"></a>
+  <a href="./examples/graphics/source/examples/Shaders.h"><img src="./docs/_static/images/yup_shaders.jpg" alt="Live fragment shader editor" width="48%"></a>
+</div>
+
+<div>
+  <a href="./examples/graphics/source/examples/Paths.h"><img src="./docs/_static/images/yup_advanced_vectors.jpg" alt="Editable vector paths" width="48%"></a>
+  <a href="./examples/graphics/source/examples/Artboard.h"><img src="./docs/_static/images/yup_rive_artboard.jpg" alt="Rive artboard" width="48%"></a>
+</div>
+
+<div>
+  <a href="./examples/graphics/source/examples/Svg.h"><img src="./docs/_static/images/yup_svg_tiger.jpg" alt="Tiger drawn with SVG" width="23%"></a>
+  <a href="./examples/graphics/source/examples/Svg.h"><img src="./docs/_static/images/yup_svg_lambo.jpg" alt="Lamborghini drawn with SVG" width="23%"></a>
+  <a href="./examples/graphics/source/examples/Svg.h"><img src="./docs/_static/images/yup_svg_yellow_car.jpg" alt="Yellow car drawn with SVG" width="23%"></a>
+  <a href="./examples/graphics/source/examples/Svg.h"><img src="./docs/_static/images/yup_svg_scimitar.jpg" alt="Scimitar drawn with SVG" width="23%"></a>
+</div>
+
+</details>
+
+<details>
+<summary><strong>Widgets, layout, imaging and animation</strong></summary>
+
+<div>
+  <a href="./examples/graphics/source/examples/Widgets.h"><img src="./docs/_static/images/yup_widgets.jpg" alt="Widgets in the default theme" width="48%"></a>
+  <a href="./examples/graphics/source/examples/Themes.h"><img src="./docs/_static/images/yup_themes.jpg" alt="Interface with a custom color palette" width="48%"></a>
+</div>
+
+<div>
+  <a href="./examples/graphics/source/examples/CodeEditor.h"><img src="./docs/_static/images/yup_code_editor.jpg" alt="Source code editor" width="48%"></a>
+  <a href="./examples/graphics/source/common/PaintProfilerPanel.h"><img src="./docs/_static/images/yup_component_profiler.jpg" alt="Paint times for individual components" width="48%"></a>
+</div>
+
+<div>
+  <a href="./examples/graphics/source/examples/Layout.h"><img src="./docs/_static/images/yup_flex_grid_layouts.jpg" alt="Flexbox and grid layouts" width="48%"></a>
+  <a href="./examples/graphics/source/examples/ComponentEffects.h"><img src="./docs/_static/images/yup_component_effects.jpg" alt="Shader effect on a UI component" width="48%"></a>
+</div>
+
+<div>
+  <a href="./examples/graphics/source/examples/images/ImageMeshPage.h"><img src="./docs/_static/images/yup_image_mesh.jpg" alt="Image warped on a mesh" width="48%"></a>
+  <a href="./examples/graphics/source/examples/ListBox.h"><img src="./docs/_static/images/yup_list_box.jpg" alt="List box controls" width="48%"></a>
+</div>
+
+<div>
+  <a href="./examples/graphics/source/examples/ColorLab.h"><img src="./docs/_static/images/yup_gradient_editor.jpg" alt="Gradient editor" width="48%"></a>
+  <a href="./examples/graphics/source/examples/Lottie.h"><img src="./docs/_static/images/yup_lottie.jpg" alt="Lottie animation" width="48%"></a>
+</div>
+
+<div>
+  <a href="./examples/graphics/source/examples/Emoji.h"><img src="./docs/_static/images/yup_emojis.jpg" alt="Emoji rendering" width="48%"></a>
+  <a href="./examples/graphics/source/examples/TouchTrails.h"><img src="./docs/_static/images/yup_multitouch.jpg" alt="Touch trails following several fingers" width="48%"></a>
+</div>
+
+</details>
+
+## Platform support
+
+| Target | Graphics | Audio | Plugins |
+| --- | --- | --- | --- |
+| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows11/windows11-original.svg" width="20" height="20" align="absmiddle" alt="">&nbsp;Windows | Direct3D 11, OpenGL 4.2 | WASAPI, ASIO, DirectSound, JACK | CLAP, VST3, AAX, LV2 |
+| <img src="https://cdn.simpleicons.org/apple/858585" width="20" height="20" align="absmiddle" alt="">&nbsp;macOS | Metal | Core Audio, JACK | CLAP, VST3, AUv2, AUv3, LV2, AAX |
+| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/linux/linux-original.svg" width="20" height="20" align="absmiddle" alt="">&nbsp;Linux | OpenGL 4.2 | ALSA, JACK | CLAP, VST3, LV2 |
+| <img src="https://cdn.simpleicons.org/ios/858585" width="20" height="20" align="absmiddle" alt="">&nbsp;iOS | Metal | Core Audio | - |
+| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/android/android-original.svg" width="20" height="20" align="absmiddle" alt="">&nbsp;Android | Vulkan, OpenGL ES 3.1 | Oboe, OpenSL | - |
+| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/wasm/wasm-original.svg" width="20" height="20" align="absmiddle" alt="">&nbsp;WebAssembly | WebGPU, WebGL 2 | [AudioWorklet](./docs/audio/web.md#build-requirements) | - |
+
+**Plugins** lists build targets. See [plugin hosting](./docs/audio/plugin-hosting.md) for formats you can load.
+
+Vulkan is in development on Windows and Linux, as is OpenGL ES 3.1 on Linux.
+
+[Web audio](./docs/audio/web.md#build-requirements) requires a threaded Wasm build and a cross-origin isolated page. The default Emscripten shell handles isolation through a service worker.
+
+<details>
+<summary><strong>Audio and image file formats</strong></summary>
+
+:white_check_mark: Supported | :construction: In progress
+
+### Supported Sound Formats
+
 |                   | **Wav**            | **Wav64**          | **Mp3**            | **OGG**            | **Flac**           | **Opus**           | **AAC**            | **WMF**            |
 |-------------------|:------------------:|:------------------:|:------------------:|:------------------:|:------------------:|:------------------:|:------------------:|:------------------:|
 | **Windows** (enc) | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: |
@@ -199,7 +309,8 @@ YUP is usable for experimentation, examples, prototypes, and contributors who ar
 | **iOS** (enc)     | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: |                    |
 | **iOS** (dec)     | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: |                    |
 
-## Supported Image Formats
+### Supported Image Formats
+
 |                   | **Read**           | **Write**          | **Read Animated**  | **Write Animated** | **Metadata R/W**   | **Dependent on module** |
 |-------------------|:------------------:|:------------------:|:------------------:|:------------------:|:------------------:|:-----------------------:|
 | **BMP**           | :white_check_mark: | :white_check_mark: |                    |                    |                    |                         |
@@ -211,21 +322,29 @@ YUP is usable for experimentation, examples, prototypes, and contributors who ar
 | **GIF**           | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: |                    | libgif                  |
 | **WEBP**          | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: | :white_check_mark: | libwebp                 |
 
-## Prerequisites
-Before building, make sure you have:
-- C++20-compliant compiler
-- CMake 3.31 or later
+</details>
 
+## Build from source
 
-### Windows
-Visual Studio 2022.
+To work on YUP itself or run the [examples](./examples), clone the repository and use the [build recipes](./justfile) or CMake directly.
 
+<details>
+<summary><strong>Prerequisites and commands for desktop, mobile and WebAssembly</strong></summary>
 
-### macOS and iOS
+### Prerequisites
+
+All targets require a C++20 compiler and CMake 3.31 or later.
+
+#### Windows
+
+Visual Studio 2022 or later. The `just win` recipe targets Visual Studio 2026.
+
+#### macOS and iOS
+
 Xcode 15.2 (and command-line tools).
 
+#### Linux
 
-### Linux
 Required packages (Ubuntu/Debian):
 
 ```bash
@@ -246,20 +365,20 @@ sudo pacman -S --needed \
     mesa glu zenity
 ```
 
+#### Wasm
 
-### Wasm
 Emscripten SDK (at least version 4.0.22).
 
 To use the **WebGPU** backend on Wasm, the Emdawnwebgpu port is required (enabled
 by default via the `ENABLE_EMSCRIPTEN_WEBGPU` parameter of `yup_standalone_app`).
-No additional setup is needed — Emscripten fetches the port automatically during the build.
+Emscripten fetches the port automatically during the build.
 
+#### Android
 
-### Android
 JDK 17, Android SDK, and NDK (at least r27c).
 
+### Installation
 
-## Installation
 Clone the YUP repository:
 
 ```bash
@@ -267,52 +386,20 @@ git clone https://github.com/kunitoki/yup.git
 cd yup
 ```
 
-## Using just
-To ease bootstrapping, the provided `justfile` wraps common CMake workflows (see https://github.com/casey/just for more information):
+### Using just
 
-```bash
-❯ just
-Available recipes:
-    android                                      # generate and open project for Android using Android Studio (macos)
-    build PLATFORM=host_platform CONFIG="Debug" TARGET="yup_tests" # build project using cmake
-    clean PLATFORM=host_platform                 # clean single platform build artifacts [alias: c]
-    cleanall                                     # clean project build artifacts
-    default                                      # list available recipes
-    emscripten CONFIG="Debug" TARGET="yup_tests" # generate and build project for WASM
-    emscripten_serve                             # serve project for WASM
-    emscripten_test_debug GTEST_FILTER="*" MODULE=""   # run Debug tests for WASM (MODULE selects a single module, e.g. yup_core)
-    emscripten_test_release GTEST_FILTER="*" MODULE="" # run Release tests for WASM (MODULE selects a single module, e.g. yup_core)
-    fetch_coverage PR                            # fetch missing coverage lines for a pull request
-    ios IOS_PLATFORM="OS64"                      # generate and open project for iOS using Xcode
-    ios_simulator IOS_PLATFORM="SIMULATORARM64"  # generate and open project for iOS Simulator macOS using Xcode
-    mac PROFILING="OFF"                          # generate and open project in macOS using Xcode
-    ninja PROFILING="OFF"                        # generate and open project using Ninja multi config
-    python_install                               # install python wheel for yup_python bindings
-    python_test *TEST_OPTS                       # run tests for yup_python bindings
-    python_uninstall                             # uninstall python wheel for yup_python bindings
-    python_wheel                                 # generate python wheel for yup_python bindings
-    rive_shaders_update                          # update rive shaders
-    rive_update REF="runtime-v0.1.62"            # update rive runtime
-    shader_bundler *COMPILE_ARGS                 # compile and invoke shader_bundler tool
-    test CONFIG="Debug" GTEST_FILTER="*" MODULE=""     # execute unit tests using cmake and ctest (MODULE selects a single module, e.g. yup_core)
-```
+Run [`just`](https://github.com/casey/just) in the repository root to list the [recipes](./justfile) for your host. Use `just mac` for Xcode, `just win` for Visual Studio or `just linux` for Ninja. On Linux, `just build` and `just test` use the resulting `build/linux` directory.
 
-The list depends on the host, here macOS. On Linux, `just linux` generates `build/linux`, which `just build` and `just test` then use.
+### Configure and build with CMake
 
-
-## Preparing the build directory
-Create a dedicated build directory:
+To use CMake directly, create a build directory and follow the instructions for your target:
 
 ```bash
 mkdir -p build
 ```
 
+#### Windows / Linux / macOS
 
-## Configure and Build
-Generate the build system files with CMake.
-
-
-### Windows / Linux / macOS
 For a standard desktop build with tests and examples enabled, run:
 
 ```bash
@@ -320,9 +407,9 @@ cmake -S . -B build -DYUP_BUILD_TESTS=ON -DYUP_BUILD_EXAMPLES=ON
 cmake --build build --config Release --parallel 4
 ```
 
+#### Android
 
-### Android
-Android will rely on cmake for configuration and gradlew will again call into cmake to build the native part of yup:
+Configure the Android project with CMake, then build the graphics example with Gradle:
 
 ```bash
 cmake -G "Ninja Multi-Config" -S . -B build -DYUP_TARGET_ANDROID=ON -DYUP_BUILD_TESTS=ON -DYUP_BUILD_EXAMPLES=ON
@@ -331,7 +418,7 @@ cd build/examples/graphics
 # ./gradlew assembleDebug
 ```
 
-The tests are configured directly with the NDK toolchain instead, and built (not run) as shared libraries:
+From the repository root, configure the tests directly with the NDK toolchain to build them as shared libraries without running them:
 
 ```bash
 cmake -G "Ninja Multi-Config" -S . -B build_android_tests -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake \
@@ -340,18 +427,18 @@ cmake -G "Ninja Multi-Config" -S . -B build_android_tests -DCMAKE_TOOLCHAIN_FILE
 cmake --build build_android_tests --config Release --target yup_tests
 ```
 
+#### iOS
 
-### iOS
-You can either use Ninja or Xcode:
+Use Ninja as shown here, or replace `"Ninja Multi-Config"` with `Xcode`:
 
 ```bash
 cmake -G "Ninja Multi-Config" -S . -B build -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/ios.cmake -DPLATFORM=OS64 -DYUP_BUILD_TESTS=ON -DYUP_BUILD_EXAMPLES=ON
 cmake --build build --config Release --parallel 4
 ```
 
+#### Wasm
 
-### Wasm
-Use Emscripten’s helper command, after having activated the emsdk (refer to https://emscripten.org/docs/getting_started/downloads.html how to install and activate Emscripten):
+[Install and activate the Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html), then use `emcmake`:
 
 ```bash
 emcmake cmake -G "Ninja Multi-Config" -S . -B build -DYUP_BUILD_TESTS=ON -DYUP_BUILD_EXAMPLES=ON
@@ -359,143 +446,18 @@ cmake --build build --config Release --parallel 4
 python3 -m http.server -d build
 ```
 
-These commands build the project in Release mode. Replace `Release` with `Debug` if you need a debug build.
+Replace `Release` with `Debug` for a debug build. For single-configuration generators, set `-DCMAKE_BUILD_TYPE=Release` or `-DCMAKE_BUILD_TYPE=Debug` when configuring.
 
+</details>
 
-## Running Tests and Examples
-After compilation, you can validate the build and explore YUP’s features:
+## Community and contributing
 
-- Run tests:
-Build the `yup_tests` target, which builds one `<module>_tests` runner per tested module, then run them all with `ctest --test-dir <build>/tests -C <config> --output-on-failure` (add `-R yup_core` to run a single module). Building the `yup_tests_run` target does both in one step on every platform and IDE. Set the `GTEST_FILTER` environment variable to filter tests across all runners.
+Join [Discord](https://discord.gg/E6pSdcj4R) to discuss a design or share what you're building. To [report a bug](https://github.com/kunitoki/yup/issues), include the smallest example that reproduces it, your platform and the graphics or audio backend you used.
 
-- Build examples:
-Build `example_graphics` for the demo browser or, on desktop, `example_audiograph` for the audio graph editor.
-Pass `--demo NAME` to `example_graphics` to open a demo directly, e.g. `example_graphics --demo "Fluid Simulation"`.
+Contributions are welcome, from examples and documentation to platform fixes and new [modules](./docs/build-system/module-format.md). For a behavior change, include a [focused test](./docs/build-system/cmake-api.md#yup_test_modules) with your [pull request](https://github.com/kunitoki/yup/pulls).
 
+## License and acknowledgments
 
-## Running Your First Application
-Here is a simple example of creating a basic window using YUP, save this as `main.cpp`:
+You can use, modify and distribute YUP for personal and commercial projects under the [ISC License](./LICENSE).
 
-```cpp
-#include <yup_core/yup_core.h>
-#include <yup_events/yup_events.h>
-#include <yup_graphics/yup_graphics.h>
-#include <yup_gui/yup_gui.h>
-
-class MyWindow : public yup::DocumentWindow
-{
-public:
-    MyWindow()
-        : yup::DocumentWindow (yup::ComponentNative::Options(), {})
-    {
-        setTitle ("MyWindow");
-
-        takeFocus();
-    }
-
-    void paint (yup::Graphics& g) override
-    {
-        g.setFillColor (0xffffffff);
-        g.fillAll();
-    }
-
-    void userTriedToCloseWindow() override
-    {
-        yup::YUPApplication::getInstance()->systemRequestedQuit();
-    }
-};
-
-struct MyApplication : yup::YUPApplication
-{
-    MyApplication() = default;
-
-    const yup::String getApplicationName() override
-    {
-        return "MyApplication";
-    }
-
-    const yup::String getApplicationVersion() override
-    {
-        return "1.0";
-    }
-
-    void initialise (const yup::String& commandLineParameters) override
-    {
-        window = std::make_unique<MyWindow>();
-        window->centreWithSize ({ 1080, 2400 });
-        window->setVisible (true);
-        window->toFront (true);
-    }
-
-    void shutdown() override
-    {
-        window.reset();
-    }
-
-private:
-    std::unique_ptr<MyWindow> window;
-};
-
-START_YUP_APPLICATION (MyApplication)
-```
-
-And add this as `CMakeLists.txt`:
-
-```cmake
-cmake_minimum_required (VERSION 3.31)
-
-set (target_name my_app)
-set (target_version "0.0.1")
-project (${target_name} VERSION ${target_version})
-
-include (FetchContent)
-
-FetchContent_Declare(
-  yup
-  GIT_REPOSITORY https://github.com/kunitoki/yup.git
-  GIT_TAG        main)
-
-set (YUP_BUILD_EXAMPLES OFF)
-set (YUP_BUILD_TESTS OFF)
-FetchContent_MakeAvailable(yup)
-
-yup_standalone_app (
-    TARGET_NAME ${target_name}
-    TARGET_VERSION ${target_version}
-    TARGET_IDE_GROUP "MyApp"
-    TARGET_APP_ID "my.company.${target_name}"
-    TARGET_APP_NAMESPACE "my.company"
-    TARGET_CXX_STANDARD 20
-    INITIAL_MEMORY 268435456
-    MODULES
-        yup::yup_gui
-        yup::yup_gui_theme)
-
-if (NOT YUP_TARGET_ANDROID)
-    file (GLOB sources "${CMAKE_CURRENT_LIST_DIR}/*.cpp")
-    source_group (TREE ${CMAKE_CURRENT_LIST_DIR}/ FILES ${sources})
-    target_sources (${target_name} PRIVATE ${sources})
-endif()
-```
-
-`MODULES` lists what the application uses, and their dependencies come along. `yup_gui` is the kernel of the toolkit and `yup_gui_theme` gives it the stock look and its fonts: without a theme module the application runs unstyled, and the build warns about it. Add `yup::yup_gui_widgets` for buttons, sliders, text editors, lists and tabs, `yup::yup_gui_code` for the code editor and `yup::yup_gui_dialogs` for dialogs and file choosers, each with its `<module/module.h>` header. See the [module catalog](https://yup.readthedocs.io/en/latest/modules.html).
-
-
-## Contributing
-YUP is looking for collaborators who want to help shape a permissively licensed C++ app, graphics, audio, and plugin framework. Useful contributions include:
-
-- testing examples on real hardware and DAWs;
-- improving platform-specific build and packaging paths;
-- writing focused examples and tutorials;
-- reporting API friction while building real applications;
-- contributing DSP, GUI, audio graph, and plugin-hosting fixes.
-
-Open an [issue](https://github.com/kunitoki/yup/issues) or [pull request](https://github.com/kunitoki/yup/pulls) on the [repository](https://github.com/kunitoki/yup).
-
-
-## License
-YUP is distributed under the ISC License, supporting both personal and commercial use, modification, and distribution without restrictions.
-
-
-## Acknowledgments
-YUP continues from the ISC-licensed JUCE7 modules and builds on the work of the JUCE community. The goal is to preserve that permissive foundation while evolving the rendering, audio, plugin, and cross-platform application layers in a direction that remains open for commercial and non-commercial projects.
+YUP builds on the ISC-licensed modules of JUCE 7 and the work of the JUCE community. Its vector graphics renderer uses [Rive](https://rive.app/).

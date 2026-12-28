@@ -60,6 +60,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Fixed file chooser save names, overwrite prompts, iOS staging, Android reopening and partial web imports. Requesting the unsupported non-native browser now cancels instead of opening a native dialog.
 - Fixed blocking `NativeMessageBox::show()` calls and Linux dialog failures being reported as OK.
 - Fixed `Slider` value fields, drag bubbles, reset menus and range notifications, `ComboBox` editing and selection updates, and widget callbacks accessing deleted controls.
+- Fixed stale `ComboBox` outlines after popup dismissal and missing `TabBar` focus rings after clicks.
+- Emscripten: the default shell shows audio load and live FPS separately from the frame target, keeps the controls in full window mode and restores the embedded canvas size after fullscreen.
 - Fixed `YuiLoader` continuing after listeners destroyed it and clearing other asset readers. YUI rejects members that overwrite block headers and preserves precise keyframe positions on save.
 - Fixed `Component` callbacks accessing deleted parents or children, skipping siblings during enablement changes and losing captures in synchronous change notifications.
 - Fixed decorated windows drifting on bounds restore and overlapping desktop windows competing for the mouse cursor.
@@ -70,6 +72,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Audio
 
+- Emscripten: `AudioDeviceManager::getCpuUsage()` measures callback load, averaging several blocks when the worklet only provides `Date.now()`.
 - Fixed waveform cache cancellation, stale thumbnails, failed builds and peak sizing for long recordings. Fixed MIDI keyboard channel filtering and held notes across input changes and destruction. `AudioDeviceManagerPanel` and `AudioDeviceManagerWindow` can now hide the MIDI section.
 - Fixed `AudioGraphProcessor` losing sidechains, publishing staged edits on latency changes, flushing stale plans and rendering released, suspended or busy nodes. Fixed compensation across missing output channels and rejected overflowing delays.
 - Fixed stuck MPE notes after zone changes and controller resets, overlapping pedal holds, expression on sustained notes and incorrect zone boundaries.

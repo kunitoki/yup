@@ -94,6 +94,7 @@
 
       .chips {
         display: flex;
+        align-items: center;
         gap: 22px;
       }
 
@@ -109,6 +110,24 @@
       }
 
       .chip[data-state="off"] { opacity: 0.25; }
+
+      #chip-audio { font-variant-numeric: tabular-nums; }
+      #chip-audio:disabled { cursor: default; }
+
+      #audio-details {
+        display: none;
+        position: absolute;
+        top: 100%;
+        right: 12px;
+        padding: 10px 14px;
+        border: 1px solid var(--hairline);
+        background: #000;
+        font-size: 12px;
+        white-space: pre-line;
+        pointer-events: none;
+      }
+
+      #chip-audio:enabled:is(:hover, :focus) + #audio-details { display: block; }
 
       /* --------------------------------------------------------------- stage */
 
@@ -168,8 +187,8 @@
         50% { opacity: 0.25; }
       }
 
-      /* Full window and fullscreen: the chrome steps aside, the canvas takes over. */
-      body:not([data-mode="embedded"]) .rail { display: none; }
+      /* Full window fills the stage. Only fullscreen hides the controls. */
+      body[data-mode="fullscreen"] .rail { display: none; }
       body:not([data-mode="embedded"]) .stage {
         padding: 0;
         overflow: hidden;
@@ -199,7 +218,7 @@
         transition: opacity 0.2s ease;
       }
 
-      body:not([data-mode="embedded"]) .eject { display: block; }
+      body[data-mode="fullscreen"] .eject { display: block; }
 
       .eject:hover, .eject:focus-visible { opacity: 1; }
 
@@ -328,17 +347,20 @@
 
       .fps span { opacity: 0.45; }
 
-      .fps input {
+      .fps output, .fps input {
         width: 5ch;
+        color: #fff;
+        font: 13px/1.2 var(--mono);
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+      }
+
+      .fps input {
         padding: 2px 0;
         border: 0;
         border-bottom: 1px solid var(--outline);
         border-radius: 0;
         background: transparent;
-        color: #fff;
-        font: 13px/1.2 var(--mono);
-        font-variant-numeric: tabular-nums;
-        text-align: right;
         outline: none;
         appearance: textfield;
         -moz-appearance: textfield;
@@ -352,7 +374,7 @@
         margin: 0;
       }
 
-      .fps:has(input:disabled) { opacity: 0.45; }
+      .fps:has(input:disabled) { display: none; }
 
       :focus-visible {
         outline: 1px solid var(--pale);
@@ -365,6 +387,12 @@
         #chip-isolation, #chip-threads { display: none; }
         .controls, .pacing { gap: 16px; }
         .segmented { gap: 14px; }
+      }
+
+      @media (max-width: 670px) {
+        .rail--bottom { height: auto; padding-block: 10px; }
+        .controls { flex-wrap: wrap; justify-content: center; gap: 10px; }
+        .seg { letter-spacing: 0.15em; }
       }
 
       @media (prefers-reduced-motion: reduce) {
@@ -385,7 +413,8 @@
       <div class="chips">
         <span class="chip" id="chip-isolation">checking</span>
         <span class="chip" id="chip-threads">threads</span>
-        <span class="chip" id="chip-audio" data-state="pending">audio off</span>
+        <button class="chip" id="chip-audio" type="button" aria-describedby="audio-details" disabled>audio off</button>
+        <span id="audio-details" role="tooltip"></span>
         <span class="chip" id="chip-midi" data-state="pending">midi off</span>
       </div>
     </header>
@@ -409,9 +438,13 @@
       <div class="controls">
         <div class="pacing" id="pacing" hidden>
           <button class="seg" type="button" id="vsync" aria-pressed="false">vsync</button>
-          <label class="fps">
-            <input id="fps" type="number" min="1" max="1000" step="1" value="60" aria-label="Frames per second">
+          <div class="fps">
+            <output id="live-fps" aria-label="Actual frames per second" aria-live="off">-</output>
             <span>fps</span>
+          </div>
+          <label class="fps">
+            <span>target</span>
+            <input id="fps" type="number" min="1" max="1000" step="1" value="60" aria-label="Target frames per second">
           </label>
         </div>
         <div class="segmented" role="group" aria-label="Canvas display">
@@ -422,7 +455,7 @@
       </div>
     </footer>
 
-    <button class="eject" type="button" id="eject">exit full window</button>
+    <button class="eject" type="button" id="eject">Exit fullscreen</button>
 
     <script type='text/javascript'>
       var statusElement = document.getElementById('status');
@@ -430,22 +463,38 @@
       var progressElement = document.getElementById('progress');
       var ejectElement = document.getElementById('eject');
       var audioChipElement = document.getElementById('chip-audio');
+      var audioDetails = document.getElementById('audio-details');
       var midiChipElement = document.getElementById('chip-midi');
 
-      function setAudioState(state) {
-        var isOn = state === 'on';
-        var isWaiting = state === 'waiting';
-        var label = isOn ? 'audio on' : isWaiting ? 'audio waiting' : 'audio off';
-        audioChipElement.textContent = label;
-        audioChipElement.dataset.state = isOn ? 'on' : isWaiting ? 'pending' : 'off';
-        document.body.classList.toggle('audio-waiting', isWaiting);
-      }
+      audioChipElement.addEventListener('click', function () { this.focus(); });
 
       function pollAudioState() {
         var context = Module.yupAudioContext;
-        setAudioState (!context || context.state === 'closed'
-                         ? 'off'
-                         : context.state === 'running' ? 'on' : 'waiting');
+        var isOn = context != null && context.state === 'running';
+        var isWaiting = context != null && !isOn && context.state !== 'closed';
+        var stats = null;
+        if (isOn && runtimeReady && typeof Module._yupPollAudioStats === 'function') {
+          Module._yupPollAudioStats();
+          stats = Module.yupAudioStats;
+        }
+
+        var measured = stats && stats.load >= 0;
+        audioChipElement.disabled = !isOn;
+        audioChipElement.textContent = measured ? 'audio ' + Math.round(stats.load * 100) + '%'
+                                     : isOn ? 'audio on' : isWaiting ? 'audio waiting' : 'audio off';
+        audioChipElement.dataset.state = isOn ? 'on' : isWaiting ? 'pending' : 'off';
+        document.body.classList.toggle('audio-waiting', isWaiting);
+
+        var details = isOn ? context.sampleRate + ' Hz' : '';
+        if (stats) {
+          details += ' / ' + stats.blockSize + ' samples';
+          if (!measured)
+            details += '\nLoad unavailable';
+          else if (stats.peak >= 0)
+            details += (stats.coarse ? '\nPeak (80 ms average): ' : '\nPeak load: ') + Math.round(stats.peak * 100) + '%';
+          details += '\nEstimated underruns: ' + stats.xruns;
+        }
+        audioDetails.textContent = details;
       }
 
       function pollMidiState() {
@@ -478,10 +527,14 @@
       }
 
       function applyMode(mode) {
-        if (document.body.dataset.mode === 'embedded' && mode !== 'embedded')
-          rememberEmbeddedSize();
+        var returningToEmbedded = mode === 'embedded' && document.body.dataset.mode !== 'embedded';
         document.body.dataset.mode = mode;
-        ejectElement.textContent = mode === 'fullscreen' ? 'Exit fullscreen' : 'Exit full window';
+        if (returningToEmbedded && embeddedSize) {
+          displayCanvas.style.width = embeddedSize[0] + 'px';
+          displayCanvas.style.height = embeddedSize[1] + 'px';
+          setWindowSize(embeddedSize[0], embeddedSize[1]);
+        }
+
         document.querySelectorAll('.seg[data-mode]').forEach(function (button) {
           button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
         });
@@ -489,6 +542,8 @@
       }
 
       function setMode(mode) {
+        rememberEmbeddedSize();
+
         if (mode === 'fullscreen') {
           var root = document.documentElement;
           var request = (root.requestFullscreen || root.webkitRequestFullscreen).call(root);
@@ -506,14 +561,17 @@
       }
 
       function onFullscreenChange() {
-        applyMode(isFullscreen() ? 'fullscreen' : layoutMode);
+        // Let the browser and SDL finish restoring the canvas before sizing the window.
+        requestAnimationFrame(function () {
+          applyMode(isFullscreen() ? 'fullscreen' : layoutMode);
+        });
       }
 
       document.querySelectorAll('.seg[data-mode]').forEach(function (button) {
         button.addEventListener('click', function () { setMode(button.dataset.mode); });
       });
 
-      ejectElement.addEventListener('click', function () { setMode('embedded'); });
+      ejectElement.addEventListener('click', function () { setMode(layoutMode); });
 
       document.addEventListener('fullscreenchange', onFullscreenChange);
       document.addEventListener('webkitfullscreenchange', onFullscreenChange);
@@ -523,26 +581,32 @@
       // Outside embedded mode the window takes the size the canvas is laid out at, so its pixels are
       // rendered at that size instead of stretched; back in embedded mode it gets its own size again.
       var embeddedSize = null;
+      var displayCanvas = document.getElementById('canvas');
 
       function rememberEmbeddedSize() {
-        var canvas = document.getElementById('canvas');
-        if (canvas.clientWidth > 0 && canvas.clientHeight > 0)
-          embeddedSize = [canvas.clientWidth, canvas.clientHeight];
+        if (document.body.dataset.mode !== 'embedded' || isFullscreen())
+          return;
+
+        if (displayCanvas.clientWidth > 0 && displayCanvas.clientHeight > 0)
+          embeddedSize = [displayCanvas.clientWidth, displayCanvas.clientHeight];
+      }
+
+      // The application can request fullscreen directly, bypassing the mode buttons.
+      new ResizeObserver(rememberEmbeddedSize).observe(displayCanvas);
+
+      function setWindowSize(width, height) {
+        if (runtimeReady && typeof Module._yupSetPrimaryWindowSize === 'function')
+          Module._yupSetPrimaryWindowSize(width, height);
       }
 
       function fitWindowToMode() {
-        if (!runtimeReady || typeof Module._yupSetPrimaryWindowSize !== 'function')
-          return;
-
         if (document.body.dataset.mode !== 'embedded') {
           var stage = document.querySelector('.stage');
-          Module._yupSetPrimaryWindowSize(Math.round(stage.clientWidth), Math.round(stage.clientHeight));
-        } else if (embeddedSize) {
-          Module._yupSetPrimaryWindowSize(embeddedSize[0], embeddedSize[1]);
-          embeddedSize = null;
+          setWindowSize(stage.clientWidth, stage.clientHeight);
         }
       }
 
+      new ResizeObserver(fitWindowToMode).observe(document.querySelector('.stage'));
       window.addEventListener('resize', fitWindowToMode);
 
       // ---------------------------------------------------------- frame pacing
@@ -550,6 +614,7 @@
       var pacingElement = document.getElementById('pacing');
       var vsyncElement = document.getElementById('vsync');
       var fpsElement = document.getElementById('fps');
+      var liveFpsElement = document.getElementById('live-fps');
       var runtimeReady = false;
       var shownVsync = null;
 
@@ -570,14 +635,11 @@
         vsyncElement.setAttribute('aria-pressed', String(vsync));
         fpsElement.disabled = vsync;
 
-        // While editable the field belongs to the user, only refresh it when vsync turns off
-        if (vsync) {
-          var currentRate = Module._yupGetCurrentFrameRate();
-          if (currentRate > 0)
-            fpsElement.value = Math.round(currentRate);
-        } else if (shownVsync !== false) {
+        var currentRate = Module._yupGetCurrentFrameRate();
+        liveFpsElement.value = currentRate >= 0 ? Math.round(currentRate) : '-';
+
+        if (!vsync && shownVsync !== false)
           fpsElement.value = Math.round(Module._yupGetDesiredFrameRate());
-        }
 
         shownVsync = vsync;
       }
