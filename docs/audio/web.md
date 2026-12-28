@@ -47,7 +47,7 @@ deviceManager.addAudioCallback (&player);
 | Output channels | Up to the destination's `maxChannelCount`, at most 32 |
 | Input channels | 2, from the microphone |
 | Latency | Reported as 0 |
-| CPU usage | `getCpuUsage()` reports the fraction of the audio time budget spent in callbacks, smoothed across blocks. It returns 0 if neither `performance.now()` nor `Date.now()` is available in the worklet. |
+| CPU usage | `getCpuUsage()` reports the fraction of the audio time budget spent in callbacks, smoothed across blocks. It returns 0 if the worklet lacks `performance.now()`. |
 | Xruns | Estimated from the callback timing |
 
 Requesting any other sample rate or buffer size in an `AudioDeviceSetup`
@@ -74,13 +74,10 @@ by the shell and the device backend, so apps don't need their own
 
 When callback timing is available, the audio indicator shows the smoothed
 percentage of the block's time budget used by the callbacks, not total system
-CPU usage. Hover, focus or tap it for the sample rate, block size, peak load
-since the last update and estimated underruns. A peak above 100% means a
-callback took longer than its block duration, not necessarily an audible glitch.
-
-If the worklet only provides `Date.now()`, YUP groups about 80 ms of audio
-per measurement to reduce rounding error.
-Peaks and overload counts then describe groups, so they can miss short spikes.
+CPU usage. Otherwise it shows `Audio on`. Hover, focus or tap the indicator
+for the sample rate, block size and, when measured, peak callback load.
+Browsers with `AudioContext.playbackStats` also report playback underruns and
+average latency. These describe the whole audio context, not just YUP's callbacks.
 
 The footer shows the measured FPS. Turn off VSync to set a separate target
 without losing the live reading.

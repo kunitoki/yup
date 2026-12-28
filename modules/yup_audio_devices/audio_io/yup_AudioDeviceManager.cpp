@@ -1131,8 +1131,7 @@ void AudioDeviceManager::audioDeviceIOCallbackInt (const float* const* inputChan
     if (callbacks.size() > 0)
     {
 #if YUP_EMSCRIPTEN
-        const auto highResolution = yupAudioWorkletHasPerformanceClock();
-        const auto startTime = yupAudioWorkletNow (highResolution);
+        const auto startTime = yupAudioWorkletNow();
 #else
         AudioProcessLoadMeasurer::ScopedTimer timer (loadMeasurer, numSamples);
 #endif
@@ -1169,14 +1168,10 @@ void AudioDeviceManager::audioDeviceIOCallbackInt (const float* const* inputChan
 #if YUP_EMSCRIPTEN
         if (startTime >= 0.0 && numSamples > 0)
         {
-            const auto elapsedMs = yupAudioWorkletNow (highResolution) - startTime;
-            if (elapsedMs >= 0.0)
-            {
-                if (auto* worklet = callbackHandler->worklet)
-                    worklet->reportCallbackLoad (elapsedMs, numSamples, highResolution, loadMeasurer);
-                else
-                    loadMeasurer.registerRenderTime (elapsedMs, numSamples);
-            }
+            const auto elapsedMs = yupAudioWorkletNow() - startTime;
+            loadMeasurer.registerRenderTime (elapsedMs, numSamples);
+            if (auto* worklet = callbackHandler->worklet)
+                worklet->reportCallbackLoad (elapsedMs, numSamples, loadMeasurer.getLoadAsProportion());
         }
 #endif
     }

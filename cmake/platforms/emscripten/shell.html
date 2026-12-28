@@ -488,11 +488,16 @@
         var details = isOn ? context.sampleRate + ' Hz' : '';
         if (stats) {
           details += ' / ' + stats.blockSize + ' samples';
-          if (!measured)
-            details += '\nLoad unavailable';
-          else if (stats.peak >= 0)
-            details += (stats.coarse ? '\nPeak (80 ms average): ' : '\nPeak load: ') + Math.round(stats.peak * 100) + '%';
-          details += '\nEstimated underruns: ' + stats.xruns;
+          if (measured && stats.peak >= 0)
+            details += '\nPeak load: ' + Math.round(stats.peak * 100) + '%';
+        }
+
+        var playback = isOn && context.playbackStats;
+        if (playback) {
+          if (Number.isFinite(playback.underrunEvents))
+            details += '\nUnderruns: ' + playback.underrunEvents;
+          if (Number.isFinite(playback.averageLatency))
+            details += '\nAverage latency: ' + (playback.averageLatency * 1000).toFixed(1) + ' ms';
         }
         audioDetails.textContent = details;
       }
