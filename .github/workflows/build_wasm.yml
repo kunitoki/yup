@@ -29,7 +29,7 @@ env:
   EM_VERSION: 4.0.21
   EMCC_SKIP_SANITY_CHECK: 1
   CCACHE_SIZE_TESTS: '{"Debug": "225M", "Release": "75M"}'
-  CCACHE_SIZE_EXAMPLES: '{"graphics": "200M", "console": "25M"}'
+  CCACHE_SIZE_EXAMPLES: '{"graphics": "200M"}'
   CCACHE_SIZE_EXAMPLE: 100M
 
 jobs:

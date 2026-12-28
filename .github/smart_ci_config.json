@@ -53,8 +53,6 @@
         "/native/[^/]*_ios[^/]*\\."
       ],
       "examples": {
-        "console": "example_console",
-        "app": "example_app",
         "graphics": "example_graphics",
         "audiograph": "example_audiograph",
         "plugin": "example_plugin_clap_plugin example_plugin_vst3_plugin example_plugin_standalone_plugin",
@@ -75,8 +73,6 @@
         "/native/[^/]*_(android|emscripten|linux|mac|vulkan|wasm|windows)\\."
       ],
       "examples": {
-        "console": "example_console",
-        "app": "example_app",
         "graphics": "example_graphics"
       }
     },
@@ -93,8 +89,6 @@
         "/native/[^/]*_ios[^/]*\\."
       ],
       "examples": {
-        "console": "example_console",
-        "app": "example_app",
         "graphics": "example_graphics",
         "plugin": "example_plugin_clap_plugin example_plugin_standalone_plugin",
         "ydsp": "example_ydsp_standalone_plugin"
@@ -113,8 +107,6 @@
         "/native/[^/]*_ios[^/]*\\."
       ],
       "examples": {
-        "console": "example_console",
-        "app": "example_app",
         "graphics": "example_graphics",
         "plugin": "example_plugin_clap_plugin example_plugin_standalone_plugin",
         "ydsp": "example_ydsp_vst3_plugin example_ydsp_standalone_plugin"
@@ -134,8 +126,6 @@
         "/native/[^/]*_ios[^/]*\\."
       ],
       "examples": {
-        "console": "example_console",
-        "app": "example_app",
         "graphics": "example_graphics",
         "plugin": "example_plugin_standalone_plugin",
         "ydsp": "example_ydsp_standalone_plugin"
@@ -154,7 +144,6 @@
         "/native/[^/]*_ios[^/]*\\."
       ],
       "examples": {
-        "app": "app",
         "graphics": "graphics"
       }
     },

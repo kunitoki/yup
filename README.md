@@ -31,7 +31,7 @@ Start with browsing the [documentation](https://yup.readthedocs.io/).
 
 - Create an app/plugin with the [`yup` CLI](https://github.com/kunitoki/yup-cli): `yup new MySynth --template plugin`
 - Find community modules in the [marketplace](https://kunitoki.github.io/yup-marketplace/), and add one with `yup add <name>`.
-- Explore the example apps: [graphics](./examples/graphics), [audio graph](./examples/audiograph), [plugin](./examples/plugin), [console](./examples/console).
+- Explore the example apps: [graphics](./examples/graphics), [audio graph](./examples/audiograph), [plugin](./examples/plugin).
 - See a full plugin built with YUP: [Retrace](https://github.com/kunitoki/retrace), a spectral FM synthesiser.
 - Read the build guides: [standalone applications](./docs/build-system/building-standalone.md), [audio plugins](./docs/build-system/building-plugins.md), [module format](./docs/build-system/module-format.md).
 
@@ -369,7 +369,7 @@ After compilation, you can validate the build and explore YUP’s features:
 Build the `yup_tests` target, which builds one `<module>_tests` runner per tested module, then run them all with `ctest --test-dir <build>/tests -C <config> --output-on-failure` (add `-R yup_core` to run a single module). Building the `yup_tests_run` target does both in one step on every platform and IDE. Set the `GTEST_FILTER` environment variable to filter tests across all runners.
 
 - Build examples:
-Compile example targets like `example_app`, `example_console`, or `example_graphics` to see practical implementations.
+Build `example_graphics` for the demo browser or, on desktop, `example_audiograph` for the audio graph editor.
 Pass `--demo NAME` to `example_graphics` to open a demo directly, e.g. `example_graphics --demo "Fluid Simulation"`.
 
 

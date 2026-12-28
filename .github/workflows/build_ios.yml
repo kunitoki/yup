@@ -24,7 +24,7 @@ env:
   ACTION_RUNNER: github-actions
   IOS_PLATFORM: OS64
   CCACHE_SIZE_TESTS: '{"Debug": "250M", "Release": "100M"}'
-  CCACHE_SIZE_EXAMPLES: '{"graphics": "175M", "console": "25M"}'
+  CCACHE_SIZE_EXAMPLES: '{"graphics": "175M"}'
   CCACHE_SIZE_EXAMPLE: 100M
 
 jobs:
