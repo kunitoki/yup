@@ -37,7 +37,7 @@ function (yup_add_bundled_resources target_name)
         list (GET resource_pair_parts 1 dest_path)
 
         if (IS_DIRECTORY "${source_file}")
-            file (GLOB_RECURSE source_sub_files RELATIVE "${source_file}" "${source_file}/*")
+            file (GLOB_RECURSE source_sub_files CONFIGURE_DEPENDS RELATIVE "${source_file}" "${source_file}/*")
             foreach (source_sub_file IN LISTS source_sub_files)
                 list (APPEND expanded_resources "${source_file}/${source_sub_file}@${dest_path}/${source_sub_file}")
             endforeach()

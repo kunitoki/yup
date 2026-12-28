@@ -1,0 +1,46 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+processor Bank {
+    input stream in;
+    output stream out;
+    state float a[64], b[65], c[97], d[128];
+    state int i, j, k, l;
+
+    init { j = 64; k = 31; l = 127; d[127] = 0.25; }
+
+    process {
+        let y = a[i] + b[j] - c[k] + d[l];
+        a[i] = in; b[j] = y; c[k] = in - y; d[l] = in + y;
+        i += 1; if (i >= 64) { i = 0; }
+        j += 1; if (j >= 65) { j = 0; }
+        k += 1; if (k >= 97) { k = 0; }
+        l += 1; if (l >= 101) { l = 0; }
+        out = y;
+    }
+}
+
+graph YdspDelayBank {
+    input stream x;
+    output stream y;
+    node p = Bank;
+    connection { x -> p.in; p.out -> y; }
+}

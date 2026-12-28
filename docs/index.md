@@ -41,7 +41,7 @@ concept guides, walkthroughs, and reference material.
 - [The `yup` CLI](build-system/cli.md) - create your own application or plugin with `yup new`, and add modules from the [marketplace](https://kunitoki.github.io/yup-marketplace/).
 - [Building standalone applications](build-system/building-standalone.md)
 - [Building audio plugins](build-system/building-plugins.md)
-- Example apps: [graphics](https://github.com/kunitoki/yup/tree/main/examples/graphics), [audio graph](https://github.com/kunitoki/yup/tree/main/examples/audiograph), [plugin](https://github.com/kunitoki/yup/tree/main/examples/plugin), [console](https://github.com/kunitoki/yup/tree/main/examples/console).
+- Example apps: [graphics](https://github.com/kunitoki/yup/tree/main/examples/graphics), [audio graph](https://github.com/kunitoki/yup/tree/main/examples/audiograph), [plugin](https://github.com/kunitoki/yup/tree/main/examples/plugin).
 - A full plugin built with YUP: [Retrace](https://github.com/kunitoki/retrace), a spectral FM synthesiser.
 
 ## External resources

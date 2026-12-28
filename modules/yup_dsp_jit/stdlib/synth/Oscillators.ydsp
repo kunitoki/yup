@@ -1,0 +1,53 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+// Phase in cycles, increment in cycles per sample (0 to 0.5).
+func advance<T> (phase: T, increment: T): T {
+    let next = phase + increment;
+    return next - floor (next);
+}
+
+func sine<T> (phase: T): T {
+    return sin (T (2) * T (pi) * phase);
+}
+
+// Two-sample polynomial correction around a rising edge.
+func polyBlep<T> (phase: T, increment: T): T {
+    if (phase < increment) {
+        let x = phase / increment - T (1);
+        return -x * x;
+    }
+    if (phase > T (1) - increment) {
+        let x = (phase - T (1)) / increment + T (1);
+        return x * x;
+    }
+    return T (0);
+}
+
+func saw<T> (phase: T, increment: T): T {
+    return T (2) * phase - T (1) - polyBlep (phase, increment);
+}
+
+func pulse<T> (phase: T, increment: T, width: T): T {
+    let falling = advance (phase, -width);
+    let raw = phase < width ? T (1) : -T (1);
+    return raw + polyBlep (phase, increment) - polyBlep (falling, increment);
+}

@@ -351,6 +351,23 @@ TEST (YdspJitDiagnosticsTests, ClearingSourceThenToString)
     EXPECT_TRUE (s2.contains ("error"));
 }
 
+TEST (YdspJitDiagnosticsTests, ReportsEndpointsAndStatesNamedLikeBuiltInConstants)
+{
+    YdspCompiler compiler;
+    EXPECT_TRUE (compiler.compile (R"YDSP(
+        processor P {
+            input stream pi; output stream out;
+            state float e;
+            process { e = pi; out = e; }
+        }
+        graph G { input stream in; output stream out; node p = P; connection { in -> p.pi; p.out -> out; } }
+    )YDSP").failed());
+
+    const auto errors = compiler.getDiagnostics().toString();
+    EXPECT_TRUE (errors.contains ("Endpoint 'pi' conflicts with a built-in constant")) << errors;
+    EXPECT_TRUE (errors.contains ("State 'e' conflicts with a built-in constant")) << errors;
+}
+
 //==============================================================================
 // YdspExecutionReportTests
 //==============================================================================
@@ -362,6 +379,21 @@ TEST (YdspJitExecutionReportTests, EmptyReportIsSafe)
     EXPECT_TRUE (report.getKernels().empty());
     EXPECT_EQ (0, report.getTotalBoundedIterations());
     EXPECT_TRUE (report.isProvenRealtimeSafe());
+}
+
+TEST (YdspJitExecutionReportTests, RoundsCarriedTicksPerVoiceAndRejectsFrameOverflow)
+{
+    YdspNodeReport node;
+    node.voiceCount = 2;
+    node.rateDivider = 4;
+    EXPECT_EQ (4, node.maxVoiceFrames (5));
+    EXPECT_EQ (0, node.maxVoiceFrames (0));
+    EXPECT_FALSE (node.maxVoiceFrames (-1));
+
+    node.rateDivider = 1;
+    node.rateMultiplier = 8;
+    node.voiceCount = std::numeric_limits<int>::max();
+    EXPECT_FALSE (node.maxVoiceFrames (std::numeric_limits<int>::max()));
 }
 
 TEST (YdspJitExecutionReportTests, SingleKernelReportFields)

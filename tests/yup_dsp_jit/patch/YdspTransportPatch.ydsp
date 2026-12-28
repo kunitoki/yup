@@ -1,0 +1,68 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+processor Transport {
+    input event notes;
+    output event packets;
+    output stream out;
+    output stream beat;
+    output stream bar;
+    output stream elapsed;
+    output stream loopLength;
+    output stream barCount;
+    state float captured = 0.0;
+    state int64 trigger = 0;
+
+    event notes (e: noteOn) {
+        captured = hostPlaying ? hostTempo : -hostTempo;
+        trigger = hostTimeInSamples;
+    }
+
+    event notes (e: ump) {
+        emit ump (word0: e.word0, word1: e.word1, word2: e.word2, word3: e.word3) -> packets after 3;
+    }
+
+    event notes (e: sysEx) {
+        emit sysEx (size: e.size, word0: e.word0, word1: e.word1, word2: e.word2, word3: e.word3) -> packets after 2;
+    }
+
+    process {
+        out = (hostPlaying ? hostTempo : -hostTempo) + captured;
+        beat = float (hostPpq);
+        bar = float (hostBarStart);
+        elapsed = float (hostTimeInSamples - trigger);
+        let length = hostLooping && hostHasLoopPoints ? float (hostLoopEnd - hostLoopStart) : 0.0;
+        loopLength = hostRecording ? length : -length;
+        barCount = hostHasBarCount ? float (hostBarCount) : -1.0;
+    }
+}
+
+graph YdspTransportPatch {
+    node transport = Transport;
+    input transport.notes;
+    output transport.packets;
+    output transport.out;
+    output transport.beat;
+    output transport.bar;
+    output transport.elapsed;
+    output transport.loopLength;
+    output transport.barCount;
+}

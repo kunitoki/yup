@@ -82,7 +82,11 @@ struct IntrinsicInfo
     int maxArgs;
 };
 
-constexpr std::array<std::pair<const char*, IntrinsicInfo>, 40> intrinsicTable = { {
+constexpr std::array<std::pair<const char*, IntrinsicInfo>, 47> intrinsicTable = { {
+    { "readSample", { 2, 3 } },
+    { "sampleFrames", { 1, 1 } },
+    { "sampleChannels", { 1, 1 } },
+    { "sampleSourceRate", { 1, 1 } },
     { "abs", { 1, 1 } },
     { "sqrt", { 1, 1 } },
     { "floor", { 1, 1 } },
@@ -106,7 +110,10 @@ constexpr std::array<std::pair<const char*, IntrinsicInfo>, 40> intrinsicTable =
     { "max", { 2, 2 } },
     { "fmod", { 2, 2 } },
     { "atan2", { 2, 2 } },
+    { "dot", { 2, 2 } },
     { "clamp", { 3, 3 } },
+    { "wrapIndex", { 2, 2 } },
+    { "clampIndex", { 2, 2 } },
     { "lerp", { 3, 3 } },
     { "fma", { 3, 3 } },
     { "select", { 3, 3 } },
@@ -125,15 +132,57 @@ constexpr std::array<std::pair<const char*, IntrinsicInfo>, 40> intrinsicTable =
     { "smooth", { 2, 2 } },
 } };
 
-constexpr std::array<std::pair<const char*, YdspValueType>, 7> builtinConstants = { {
-    { "sampleRate", YdspValueType::float32Type },
-    { "samplePeriod", YdspValueType::float32Type },
-    { "pi", YdspValueType::float32Type },
-    { "e", YdspValueType::float32Type },
-    { "blockSize", YdspValueType::int32Type },
-    { "true", YdspValueType::boolType },
-    { "false", YdspValueType::boolType },
-} };
+struct ContextBuiltin
+{
+    const char* name;
+    YdspValueType type;
+    int offset;
+};
+
+constexpr ContextBuiltin contextBuiltins[] = {
+    { "voiceIndex", YdspValueType::int32Type, YdspContextField::voiceIndex },
+    { "sampleCount", YdspValueType::int32Type, YdspContextField::sampleCount },
+    { "hostTempo", YdspValueType::float32Type, offsetof (YdspKernelTransport, hostTempo) },
+    { "hostPlaying", YdspValueType::boolType, offsetof (YdspKernelTransport, hostPlaying) },
+    { "hostRecording", YdspValueType::boolType, offsetof (YdspKernelTransport, hostRecording) },
+    { "hostLooping", YdspValueType::boolType, offsetof (YdspKernelTransport, hostLooping) },
+    { "hostLoopStart", YdspValueType::float64Type, offsetof (YdspKernelTransport, hostLoopStart) },
+    { "hostLoopEnd", YdspValueType::float64Type, offsetof (YdspKernelTransport, hostLoopEnd) },
+    { "hostPpq", YdspValueType::float64Type, offsetof (YdspKernelTransport, hostPpq) },
+    { "hostBarStart", YdspValueType::float64Type, offsetof (YdspKernelTransport, hostBarStart) },
+    { "hostBarCount", YdspValueType::int64Type, offsetof (YdspKernelTransport, hostBarCount) },
+    { "hostTimeInSamples", YdspValueType::int64Type, offsetof (YdspKernelTransport, hostTimeInSamples) },
+    { "hostNumerator", YdspValueType::int32Type, offsetof (YdspKernelTransport, hostNumerator) },
+    { "hostDenominator", YdspValueType::int32Type, offsetof (YdspKernelTransport, hostDenominator) },
+    { "hostHasPosition", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasPosition) },
+    { "hostHasLoopPoints", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasLoopPoints) },
+    { "hostHasTempo", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasTempo) },
+    { "hostHasPpq", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasPpq) },
+    { "hostHasBarStart", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasBarStart) },
+    { "hostHasBarCount", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasBarCount) },
+    { "hostHasTimeSignature", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasTimeSignature) },
+    { "hostHasTimeInSamples", YdspValueType::boolType, offsetof (YdspKernelTransport, hostHasTimeInSamples) }
+};
+
+constexpr auto builtinConstants = []
+{
+    std::array<std::pair<const char*, YdspValueType>, 10 + std::size (contextBuiltins)> result = { {
+        { "sampleFrames", YdspValueType::int32Type },
+        { "sampleChannels", YdspValueType::int32Type },
+        { "sampleSourceRate", YdspValueType::float32Type },
+        { "sampleRate", YdspValueType::float32Type },
+        { "samplePeriod", YdspValueType::float32Type },
+        { "pi", YdspValueType::float32Type },
+        { "e", YdspValueType::float32Type },
+        { "blockSize", YdspValueType::int32Type },
+        { "true", YdspValueType::boolType },
+        { "false", YdspValueType::boolType },
+    } };
+    size_t i = 10;
+    for (const auto& field : contextBuiltins)
+        result[i++] = { field.name, field.type };
+    return result;
+}();
 
 const IntrinsicInfo* findIntrinsic (StringRef name) noexcept
 {
@@ -158,6 +207,10 @@ YdspValueType toValueType (YdspPrimitiveType type)
             return YdspValueType::int64Type;
         case YdspPrimitiveType::boolType:
             return YdspValueType::boolType;
+        case YdspPrimitiveType::functionType:
+        case YdspPrimitiveType::processorType:
+            jassertfalse;
+            break;
     }
 
     return YdspValueType::float32Type;
@@ -178,7 +231,8 @@ YdspSemanticAnalyzer::YdspSemanticAnalyzer (YdspDiagnostics& diagnostics)
 
 void YdspSemanticAnalyzer::error (const YdspLocation& location, StringRef message)
 {
-    diagnostics.addError (location, message);
+    // A function that replaces an intrinsic is renamed with a trailing '$'.
+    diagnostics.addError (location, String (message).replace ("$'", "'"));
 }
 
 bool YdspSemanticAnalyzer::canCoerce (YdspValueType from, YdspValueType to) const
@@ -387,19 +441,17 @@ bool YdspSemanticAnalyzer::tryConstantFold (const YdspExpr& expr, double& out) c
                 out = 0.0;
             else
             {
-                const auto it = programConstants.find (expr.text);
+                const auto* constant = findConstant (expr.text, expr.location);
 
-                if (it == programConstants.end())
+                if (constant == nullptr)
                     return false;
 
-                const auto& constant = it->second;
-
-                if (isFloatValueType (constant.type))
-                    out = constant.asDouble;
-                else if (isIntValueType (constant.type))
-                    out = static_cast<double> (constant.asInt);
+                if (isFloatValueType (constant->type))
+                    out = constant->asDouble;
+                else if (isIntValueType (constant->type))
+                    out = static_cast<double> (constant->asInt);
                 else
-                    out = constant.asBool ? 1.0 : 0.0;
+                    out = constant->asBool ? 1.0 : 0.0;
             }
 
             return true;
@@ -441,6 +493,15 @@ bool YdspSemanticAnalyzer::tryConstantFold (const YdspExpr& expr, double& out) c
             if (! tryConstantFold (*expr.children[0], lhs) || ! tryConstantFold (*expr.children[1], rhs))
                 return false;
 
+            // Substituted int64 constants can differ below the precision of double.
+            const auto compare = [&] (auto predicate)
+            {
+                decltype (integer) left = 0, right = 0;
+                if (tryIntegerLiteral (*expr.children[0], left) && tryIntegerLiteral (*expr.children[1], right))
+                    return predicate (left, right);
+                return predicate (lhs, rhs);
+            };
+
             switch (expr.op)
             {
                 case YdspOperator::add:
@@ -461,6 +522,30 @@ bool YdspSemanticAnalyzer::tryConstantFold (const YdspExpr& expr, double& out) c
                     if (rhs == 0.0)
                         return false;
                     out = std::fmod (lhs, rhs);
+                    return true;
+                case YdspOperator::lt:
+                    out = compare (std::less<> {});
+                    return true;
+                case YdspOperator::le:
+                    out = compare (std::less_equal<> {});
+                    return true;
+                case YdspOperator::gt:
+                    out = compare (std::greater<> {});
+                    return true;
+                case YdspOperator::ge:
+                    out = compare (std::greater_equal<> {});
+                    return true;
+                case YdspOperator::eq:
+                    out = compare (std::equal_to<> {});
+                    return true;
+                case YdspOperator::ne:
+                    out = compare (std::not_equal_to<> {});
+                    return true;
+                case YdspOperator::andL:
+                    out = lhs != 0.0 && rhs != 0.0;
+                    return true;
+                case YdspOperator::orL:
+                    out = lhs != 0.0 || rhs != 0.0;
                     return true;
                 case YdspOperator::bitAnd:
                     out = static_cast<double> (static_cast<int64_t> (lhs) & static_cast<int64_t> (rhs));
@@ -560,7 +645,7 @@ std::unique_ptr<YdspAnalyzedProgram> YdspSemanticAnalyzer::analyze (std::unique_
 {
     jassert (program != nullptr);
 
-    validationOnly = ! requireGraph;
+    currentProcessorFunctions = nullptr;
 
     auto analyzed = std::make_unique<YdspAnalyzedProgram>();
     analyzed->ast = std::move (program);
@@ -587,6 +672,7 @@ std::unique_ptr<YdspAnalyzedProgram> YdspSemanticAnalyzer::analyze (std::unique_
     }
 
     preprocessProgram (*analyzed->ast);
+    analyzeEventShapes (*analyzed);
 
     if (diagnostics.hasErrors())
         return nullptr;
@@ -598,7 +684,7 @@ std::unique_ptr<YdspAnalyzedProgram> YdspSemanticAnalyzer::analyze (std::unique_
 
     for (const auto& processorDecl : analyzed->ast->processors)
     {
-        auto proc = analyzeProcessor (processorDecl);
+        auto proc = analyzeProcessor (processorDecl, analyzed->customEventShapes);
         analyzed->processors.push_back (std::move (*proc));
     }
 
@@ -623,7 +709,7 @@ std::unique_ptr<YdspAnalyzedProgram> YdspSemanticAnalyzer::analyze (std::unique_
 
     for (const int g : graphOrder)
     {
-        const auto& graphDecl = analyzed->ast->graphs[static_cast<size_t> (g)];
+        auto& graphDecl = analyzed->ast->graphs[static_cast<size_t> (g)];
 
         auto gr = analyzeGraph (graphDecl, *analyzed);
 
@@ -631,6 +717,10 @@ std::unique_ptr<YdspAnalyzedProgram> YdspSemanticAnalyzer::analyze (std::unique_
             return nullptr;
 
         inlineSubgraphs (*gr, graphDecl, analyzedGraphs);
+
+        // Only the flat graph exposes the actual channel dependencies and authored delays.
+        if (! diagnostics.hasErrors())
+            rebuildTopoOrder (*gr, graphDecl.location);
 
         if (diagnostics.hasErrors())
             return nullptr;
@@ -640,9 +730,9 @@ std::unique_ptr<YdspAnalyzedProgram> YdspSemanticAnalyzer::analyze (std::unique_
 
     analyzed->graph = std::move (analyzedGraphs[static_cast<size_t> (mainIndex)]);
 
-    if (fuseGraph)
+    if (fuseGraph || ! analyzed->graph.feedbackGroup.empty())
     {
-        fuseNodeChains (*analyzed);
+        fuseNodeChains (*analyzed, fuseGraph);
 
         if (diagnostics.hasErrors())
             return nullptr;

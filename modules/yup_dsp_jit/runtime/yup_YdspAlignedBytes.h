@@ -61,8 +61,15 @@ public:
 
     void resize (size_t numBytes)
     {
-        storage.assign (numBytes + static_cast<size_t> (ydspStateAlignmentBytes - 1), 0);
-        alignedData = snapPointerToAlignment (storage.data(), static_cast<size_t> (ydspStateAlignmentBytes));
+        // Accesses that cross a page can be several times slower, so a block that fits in one never does.
+        // shortcut: arrays within a larger block still can, pad them in the state layout if one shows up slow.
+        constexpr size_t pageBytes = 16384;
+        auto alignment = static_cast<size_t> (ydspStateAlignmentBytes);
+        if (numBytes <= pageBytes)
+            alignment = std::max (alignment, std::bit_ceil (numBytes));
+
+        storage.assign (numBytes + alignment - 1, 0);
+        alignedData = snapPointerToAlignment (storage.data(), alignment);
         numAlignedBytes = numBytes;
     }
 

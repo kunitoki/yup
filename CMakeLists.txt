@@ -98,8 +98,6 @@ endif()
 # Targets
 if (YUP_BUILD_EXAMPLES AND NOT YUP_BUILD_WHEEL)
     _yup_message (STATUS "Building examples")
-    add_subdirectory (examples/console)
-    add_subdirectory (examples/app)
     add_subdirectory (examples/graphics)
     if (YUP_BUILD_PLUGINS AND (YUP_PLATFORM_DESKTOP OR YUP_PLATFORM_EMSCRIPTEN))
         add_subdirectory (examples/plugin)

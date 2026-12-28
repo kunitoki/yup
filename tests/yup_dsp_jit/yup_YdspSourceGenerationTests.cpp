@@ -170,6 +170,81 @@ TEST_F (YdspSourceGenerationTests, GenerationIsDeterministic)
     EXPECT_EQ (first.programHeader, second.programHeader);
 }
 
+TEST_F (YdspSourceGenerationTests, ReportsPortableKernelBytesWithoutChangingGeneratedSource)
+{
+    YdspCompiler compiler;
+    auto settings = options();
+    settings.emitOptimizationReport = true;
+    const auto generated = compiler.generateSource (patch, settings);
+    ASSERT_TRUE (generated.wasOk()) << generated.getErrorMessage();
+    const auto& report = compiler.getOptimizationReport();
+    EXPECT_EQ ("Portable C11", report.selectedMicroarchitecture);
+    EXPECT_TRUE (report.vectorizationEnabled);
+    EXPECT_EQ (generated.getReference().kernelSource.getNumBytesAsUTF8(), report.generatedCodeSize);
+
+    settings.emitOptimizationReport = false;
+    const auto plain = compiler.generateSource (patch, settings);
+    ASSERT_TRUE (plain.wasOk()) << plain.getErrorMessage();
+    EXPECT_EQ (generated.getReference().kernelSource, plain.getReference().kernelSource);
+    EXPECT_EQ (generated.getReference().programHeader, plain.getReference().programHeader);
+    EXPECT_EQ (0u, compiler.getOptimizationReport().generatedCodeSize);
+}
+
+TEST_F (YdspSourceGenerationTests, Avx2GenerationUsesDeploymentWidthForVoiceBatchesAndReports)
+{
+    const auto voices = String (patch).replace ("node voice = Voice;", "node voice = Voice[8];")
+                                      .replace ("in * gain * level", "fma (level, in, gain)");
+    auto settings = options();
+    settings.fastMath = false;
+    settings.emitOptimizationReport = true;
+    settings.target = YdspGenerateTarget::avx2;
+
+    YdspCompiler compiler;
+    const auto generated = compiler.generateSource (voices, settings);
+    ASSERT_TRUE (generated.wasOk()) << generated.getErrorMessage();
+    EXPECT_TRUE (generated.getReference().programHeader.contains ("kernel.batchVoiceWidth = 8;"));
+    EXPECT_TRUE (generated.getReference().kernelSource.contains ("#error \"This YDSP patch requires AVX2"));
+    const auto& report = compiler.getOptimizationReport();
+    EXPECT_EQ (YdspNativeTarget::avx2, report.selectedIsa);
+    EXPECT_EQ (8, report.vectorWidth);
+    EXPECT_FALSE (report.contractionEnabled);
+}
+
+TEST_F (YdspSourceGenerationTests, VoiceBatchesUseGeneratedTargetCapabilities)
+{
+    const auto voices = String (patch).replace ("node voice = Voice;", "node voice = Voice[4];");
+    const auto checkBatch = [&] (const String& expression, bool vectorMath, bool expectBatch)
+    {
+        auto settings = options();
+        settings.fastMath = false;
+        settings.vectorMath = vectorMath;
+
+        YdspCompiler compiler;
+        const auto generated = compiler.generateSource (voices.replace ("in * gain * level", expression), settings);
+        ASSERT_TRUE (generated.wasOk()) << generated.getErrorMessage();
+        EXPECT_EQ (expectBatch, generated.getReference().programHeader.contains ("kernel.batchVoiceWidth = 4;")) << expression;
+    };
+
+    checkBatch ("fma (level, in, gain)", false, true);
+    checkBatch ("sin (level * in)", true, true);
+    checkBatch ("sin (level * in)", false, false);
+}
+
+TEST_F (YdspSourceGenerationTests, SampleScheduleKeepsVoiceBatchingForRecursiveVoices)
+{
+    const auto voices = String (patch).replace ("node voice = Voice;", "node voice = Voice[4];");
+    auto settings = options();
+    settings.loopSchedule = YdspLoopSchedule::samples;
+    YdspCompiler compiler;
+    const auto independent = compiler.generateSource (voices, settings);
+    ASSERT_TRUE (independent.wasOk()) << independent.getErrorMessage();
+    EXPECT_FALSE (independent.getReference().programHeader.contains ("kernel.batchVoiceWidth = 4;"));
+
+    const auto recursive = compiler.generateSource (voices.replace ("out = in * gain * level;", "level = level * gain + in; out = level;"), settings);
+    ASSERT_TRUE (recursive.wasOk()) << recursive.getErrorMessage();
+    EXPECT_TRUE (recursive.getReference().programHeader.contains ("kernel.batchVoiceWidth = 4;"));
+}
+
 TEST_F (YdspSourceGenerationTests, RejectsAClassNameThatIsNoIdentifier)
 {
     for (const auto* name : { "", "1Patch", "Voice-Patch", "Voice Patch" })
@@ -211,7 +286,7 @@ TEST_F (YdspSourceGenerationTests, EmbeddedSupportIsTheOneOfTheModule)
 
     for (const auto& [name, text] : files)
         EXPECT_EQ (moduleFolder.getChildFile (name).loadFileAsString().replace ("\r\n", "\n"), text)
-            << name << " was edited: run `just ydsp_kernel_sources`";
+            << name;
 
     const auto support = YdspCCodegen::getSupportSource();
     EXPECT_TRUE (support.contains ("typedef struct YdspKernelContext"));

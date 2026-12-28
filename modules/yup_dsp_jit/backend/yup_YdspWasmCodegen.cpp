@@ -39,6 +39,7 @@ constexpr int kernelSampleRateOff = 24;
 constexpr int kernelNumSamplesOff = 28;
 constexpr int kernelOutputEventsOff = 32;
 constexpr int kernelTraceQueueOff = 36;
+constexpr int kernelTransportOff = 40;
 
 constexpr int eventStateOff = 0;
 constexpr int eventStateArraysOff = 4;
@@ -48,6 +49,7 @@ constexpr int eventChannelOff = 48;
 constexpr int eventSampleOffsetOff = 52;
 constexpr int eventOutputEventsOff = 56;
 constexpr int eventTraceQueueOff = 60;
+constexpr int eventTransportOff = 64;
 
 constexpr int wasmEventPayloadOffset (int hostOffset) noexcept
 {
@@ -65,6 +67,11 @@ static_assert (offsetof (YdspKernelContext, sampleRate) == kernelSampleRateOff);
 static_assert (offsetof (YdspKernelContext, numSamples) == kernelNumSamplesOff);
 static_assert (offsetof (YdspKernelContext, outputEvents) == kernelOutputEventsOff);
 static_assert (offsetof (YdspKernelContext, traceQueue) == kernelTraceQueueOff);
+static_assert (offsetof (YdspKernelContext, transport) == kernelTransportOff);
+static_assert (offsetof (YdspEventContext, transport) == eventTransportOff);
+static_assert (offsetof (YdspKernelContext, samples) == kernelTransportOff + YdspContextField::samples);
+static_assert (offsetof (YdspEventContext, samples) == eventTransportOff + YdspContextField::samples);
+static_assert (sizeof (YdspKernelSample) == 16 && offsetof (YdspKernelSample, data) == 12);
 static_assert (offsetof (YdspEventContext, traceQueue) == eventTraceQueueOff);
 
 static_assert (offsetof (YdspEventContext, state) == eventStateOff);
@@ -157,6 +164,8 @@ uint8_t floatBinaryOpcode (YdspIrOp op, bool is64) noexcept
             return is64 ? YdspWasmEmitter::opF64Min : YdspWasmEmitter::opF32Min;
         case YdspIrOp::maxF:
             return is64 ? YdspWasmEmitter::opF64Max : YdspWasmEmitter::opF32Max;
+        case YdspIrOp::copysignF:
+            return is64 ? YdspWasmEmitter::opF64Copysign : YdspWasmEmitter::opF32Copysign;
         default:
             break;
     }
@@ -289,12 +298,6 @@ uint32_t packedIntCompareSimdOp (YdspIrOp op) noexcept
 
 #endif
 
-// Round-toward-zero (used by the modF lowering; there is no IR op for it).
-uint8_t floatTruncOpcode (bool is64) noexcept
-{
-    return is64 ? YdspWasmEmitter::opF64Trunc : YdspWasmEmitter::opF32Trunc;
-}
-
 uint8_t intBinaryOpcode (YdspIrOp op, bool is64) noexcept
 {
     switch (op)
@@ -420,10 +423,9 @@ uint8_t convertOpcode (YdspIrOp op, YdspValueType src, YdspValueType dst) noexce
 }
 
 //==============================================================================
-// libm intrinsics: names and signatures. f32 variants use the C `*f` name
-// ("sinf"), f64 variants the C name ("sin"). The JS glue provides them as
-// `env.<name>` imports backed by Math.* (with exact C semantics where the JS
-// built-in differs, e.g. round and copysign).
+// libm intrinsics: names and signatures. f64 variants use the C name ("sin"),
+// f32 variants the `*f` name ("sinf") unless promotesMathCall. They are
+// the functions of the host's C library, imported as `env.<name>` (see YdspWasmRuntime).
 
 const char* libmBaseName (YdspIrOp op) noexcept
 {
@@ -467,8 +469,6 @@ const char* libmBaseName (YdspIrOp op) noexcept
             return "atan2";
         case YdspIrOp::fmodF:
             return "fmod";
-        case YdspIrOp::copysignF:
-            return "copysign";
         default:
             return "";
     }
@@ -476,7 +476,7 @@ const char* libmBaseName (YdspIrOp op) noexcept
 
 bool isLibmBinaryOp (YdspIrOp op) noexcept
 {
-    return op == YdspIrOp::powF || op == YdspIrOp::atan2F || op == YdspIrOp::fmodF || op == YdspIrOp::copysignF;
+    return op == YdspIrOp::powF || op == YdspIrOp::atan2F || op == YdspIrOp::fmodF;
 }
 
 //==============================================================================
@@ -1489,7 +1489,8 @@ public:
 
         // ---- type section ----
         emitter.beginSection (YdspWasmEmitter::sectionType);
-        emitter.u32 (static_cast<uint32_t> (1 + libmSignatures.size() + (usesEmitEvent ? 1 : 0) + (usesTrace ? 3 : 0)));
+        const int callbackCount = (usesEmitEvent ? 1 : 0) + (usesTrace ? 3 : 0) + (usesTransform ? 1 : 0);
+        emitter.u32 (static_cast<uint32_t> (1 + libmSignatures.size() + callbackCount));
 
         kernelTypeIndex = emitter.funcType ({ ValType::i32 }, {});
 
@@ -1501,6 +1502,8 @@ public:
 
         if (usesEmitEvent)
             emitEventTypeIndex = emitter.funcType ({ ValType::i32, ValType::i32, ValType::i32, ValType::i32 }, {});
+        if (usesTransform)
+            transformType = emitter.funcType ({ ValType::i32, ValType::i32, ValType::i32 }, {});
         if (usesTrace)
         {
             traceIntType = emitter.funcType ({ ValType::i32, ValType::i32, ValType::i32, ValType::i32 }, {});
@@ -1510,10 +1513,9 @@ public:
 
         emitter.endSection();
 
-        // ---- import section: memory first, then the libm functions, then the
-        // output-event commit function (if used) ----
+        // ---- import section: memory first, then libm functions and host callbacks ----
         emitter.beginSection (YdspWasmEmitter::sectionImport);
-        emitter.u32 (static_cast<uint32_t> (1 + libmNames.size() + (usesEmitEvent ? 1 : 0) + (usesTrace ? 3 : 0)));
+        emitter.u32 (static_cast<uint32_t> (1 + libmNames.size() + callbackCount));
 
         // Shared min+max limits: emscripten's wasmMemory is a shared, growable
         // memory, and a shared import must declare a maximum. Limits matching
@@ -1537,6 +1539,11 @@ public:
         {
             emitter.importFunction ("env", "ydspCommitOutputEvent", static_cast<uint32_t> (emitEventTypeIndex));
             emitEventFuncIndex = importIndex++;
+        }
+        if (usesTransform)
+        {
+            emitter.importFunction ("env", "ydspTransform", static_cast<uint32_t> (transformType));
+            transformFunc = importIndex++;
         }
         if (usesTrace)
         {
@@ -1641,6 +1648,9 @@ private:
                 if (inst.op == YdspIrOp::emitEvent)
                     usesEmitEvent = true;
 
+                if (inst.op == YdspIrOp::fft || inst.op == YdspIrOp::ifft)
+                    usesTransform = true;
+
                 switch (inst.op)
                 {
                     case YdspIrOp::loadStateF:
@@ -1712,7 +1722,7 @@ private:
                 if (isLibmOp (inst.op))
                 {
                     const bool is64 = inst.a >= 0 && is64BitValueType (inferOperandType (fn, inst, inst.a));
-                    const auto name = std::string (libmBaseName (inst.op)) + (is64 ? "" : "f");
+                    const auto name = libmName (fn, inst.op, is64);
 
                     libmNames.insert (name);
 
@@ -1787,11 +1797,22 @@ private:
         return libmBaseName (op)[0] != '\0';
     }
 
+    // Strict math evaluates a float32 call in float64 and rounds it once, as the other backends do. A remainder is exact in both.
+    static bool promotesMathCall (const YdspIrFunction& fn, YdspIrOp op, bool is64)
+    {
+        return ! is64 && ! fn.fastMath && op != YdspIrOp::fmodF;
+    }
+
+    static std::string libmName (const YdspIrFunction& fn, YdspIrOp op, bool is64)
+    {
+        return std::string (libmBaseName (op)) + (is64 || promotesMathCall (fn, op, is64) ? "" : "f");
+    }
+
     LibmSignature signatureOf (const std::string& name) const noexcept
     {
         const bool is64 = name.empty() || name.back() != 'f';
         const bool isBinary = name == "pow" || name == "powf" || name == "atan2" || name == "atan2f"
-                           || name == "fmod" || name == "fmodf" || name == "copysign" || name == "copysignf";
+                           || name == "fmod" || name == "fmodf";
 
         return { is64, isBinary };
     }
@@ -2081,8 +2102,11 @@ private:
     // loop header (back edge), a recorded loop exit, or the join of an if/else
     // region. Each construct maps to wasm control as follows:
     //
-    //   loop region  ->  block(exit) { loop(header) { ... br_if exit ... br header } }
+    //   loop region  ->  block(exit) { <not cond>; br_if exit; loop { block(header) { ... br header }; <cond>; br_if loop } }
     //   if/else      ->  block(join) { <cond>; if { then...; br join } else { else...; br join } }
+    //   settled loop ->  block(join) { block(smoothing) { <not cond>; br_if smoothing; settled...; br join }; smoothing... }
+    //
+    // The settled arm comes first because it can have a second guard, which also branches to the smoothing arm.
     //
     // Labels are tracked on a stack; br depth = stack size - label index - 1.
 
@@ -2090,13 +2114,13 @@ private:
     {
         enum Kind
         {
-            block, // a join or loop-exit block
-            loop,  // a loop header (back-edge target)
+            block, // a join, a loop exit or the check at the end of a loop
+            loop,  // the start of a loop body
             if_
         };
 
         Kind kind = block;
-        int irBlock = -1; // IR block this label leads to (-1 for if)
+        int irBlock = -1; // IR block this label leads to (-1 for if and loop)
     };
 
     int pushLabel (Label::Kind kind, int irBlock)
@@ -2157,7 +2181,9 @@ private:
 
             const auto& block = fn->blocks[static_cast<size_t> (i)];
 
-            if (block.term == YdspIrTerm::branchIf && block.termTarget == i + 1 && block.termTarget2 != -1)
+            if (block.term == YdspIrTerm::branchIf
+                && ((block.termTarget == i + 1 && block.termTarget2 > i)
+                    || (block.termTarget2 == i + 1 && block.termTarget > i)))
             {
                 i = emitIfElse (i);
                 continue;
@@ -2177,8 +2203,17 @@ private:
 
                 case YdspIrTerm::branchIf:
                 {
+                    // The second guard of a settled loop.
+                    if (block.termTarget == i + 1 && block.termCond >= 0)
+                    {
+                        emitter.localGet (localIndex (block.termCond));
+                        emitter.op (YdspWasmEmitter::opI32Eqz);
+                        emitBranchTo (block.termTarget2, true);
+                        break;
+                    }
+
                     // A conditional branch that is neither a loop header nor
-                    // an if/else cond (then == block + 1) - the IR is not
+                    // an if/else cond with a fallthrough arm - the IR is not
                     // structured as expected.
                     String message = "Wasm codegen: unexpected conditional branch in the IR control flow (block " + String (i) + ": target="
                                    + String (block.termTarget) + ", target2=" + String (block.termTarget2) + ")";
@@ -2196,38 +2231,42 @@ private:
         const auto& loop = fn->loops[static_cast<size_t> (loopByHeader[headerIndex])];
         const auto& header = fn->blocks[static_cast<size_t> (headerIndex)];
 
-        const int exitLabel = pushLabel (Label::block, loop.exitBlock);
-        emitter.block();
-
-        const int headerLabel = pushLabel (Label::loop, headerIndex);
-        emitter.loop();
-
-        // Header terminator: branchIf(cond, body, exit) -> br_if exit. The
-        // body immediately follows the header, so a false condition exits;
-        // br_if branches on nonzero, so invert the condition first.
-        const bool condValid = header.term == YdspIrTerm::branchIf && header.termTarget == headerIndex + 1;
-        const bool condOnStack = emitInstructions (header, condValid);
-
-        if (condValid)
-        {
-            if (! condOnStack && header.termCond >= 0)
-                emitter.localGet (localIndex (header.termCond));
-
-            emitter.op (YdspWasmEmitter::opI32Eqz);
-            emitter.brIf (depthOf (exitLabel));
-        }
-        else
+        if (header.term != YdspIrTerm::branchIf || header.termTarget != headerIndex + 1 || header.termCond < 0)
         {
             diagnostics->addError ({}, "Wasm codegen: a loop header must end with a conditional branch to the following block");
+            return loop.exitBlock;
         }
 
-        emitBlocks (headerIndex + 1, loop.exitBlock);
+        const auto emitHeader = [&]
+        {
+            if (! emitInstructions (header, true))
+                emitter.localGet (localIndex (header.termCond));
+        };
 
+        // Check before the loop and again at its end. V8 moves the work done before a loop into a body
+        // that the loop can exit without running.
+        const int exitLabel = pushLabel (Label::block, loop.exitBlock);
+        emitter.block();
+        emitHeader();
+        emitter.op (YdspWasmEmitter::opI32Eqz);
+        emitter.brIf (depthOf (exitLabel));
+
+        const int bodyLabel = pushLabel (Label::loop, -1);
+        emitter.loop();
+
+        const int headerLabel = pushLabel (Label::block, headerIndex);
+        emitter.block();
+        emitBlocks (headerIndex + 1, loop.exitBlock);
         popLabel (headerLabel);
-        emitter.end(); // loop end
+        emitter.end();
+
+        emitHeader();
+        emitter.brIf (depthOf (bodyLabel));
+        popLabel (bodyLabel);
+        emitter.end();
 
         popLabel (exitLabel);
-        emitter.end(); // block end
+        emitter.end();
 
         return loop.exitBlock;
     }
@@ -2236,14 +2275,10 @@ private:
     {
         const auto& cond = fn->blocks[static_cast<size_t> (condIndex)];
         const int thenStart = condIndex + 1;
-        int elseIndex = cond.termTarget2;
+        // Settled-control guards lay out the false (smoothing) arm first.
+        const bool inverted = cond.termTarget != thenStart;
+        int elseIndex = inverted ? cond.termTarget : cond.termTarget2;
         int join = -1;
-
-        if (elseIndex == -1)
-        {
-            diagnostics->addError ({}, "Wasm codegen: an if/else region is missing its else/join target");
-            return condIndex + 1;
-        }
 
         if (elseIndex > thenStart && fn->blocks[static_cast<size_t> (elseIndex - 1)].term == YdspIrTerm::branch
             && fn->blocks[static_cast<size_t> (elseIndex - 1)].termTarget != elseIndex)
@@ -2254,7 +2289,7 @@ private:
         }
         else
         {
-            // No else region: termTarget2 is the join directly.
+            // No else region: the forward target is the join directly.
             join = elseIndex;
             elseIndex = -1;
         }
@@ -2262,10 +2297,33 @@ private:
         const int joinLabel = pushLabel (Label::block, join);
         emitter.block();
 
+        const bool settledGuard = inverted && elseIndex != -1;
+        const int smoothingLabel = settledGuard ? pushLabel (Label::block, thenStart) : -1;
+
+        if (settledGuard)
+            emitter.block();
+
         const bool condOnStack = emitInstructions (cond, cond.termCond >= 0);
 
         if (! condOnStack && cond.termCond >= 0)
             emitter.localGet (localIndex (cond.termCond));
+
+        if (inverted)
+            emitter.op (YdspWasmEmitter::opI32Eqz);
+
+        if (settledGuard)
+        {
+            emitter.brIf (depthOf (smoothingLabel));
+            emitBlocks (elseIndex, join);
+            emitter.br (depthOf (joinLabel));
+            popLabel (smoothingLabel);
+            emitter.end();
+
+            emitBlocks (thenStart, elseIndex);
+            popLabel (joinLabel);
+            emitter.end();
+            return join;
+        }
 
         emitter.if_();
 
@@ -2323,6 +2381,7 @@ private:
         {
             case YdspIrOp::loadStateArrayF:
             case YdspIrOp::loadStateArrayI:
+            case YdspIrOp::loadSampleField:
             case YdspIrOp::loadInput:
             case YdspIrOp::loadOutput:
             case YdspIrOp::storeOutput:
@@ -2350,11 +2409,19 @@ private:
             case YdspIrOp::advanceWrapI:
                 return { inst.a, -1, false, false, false };
 
+            case YdspIrOp::loadSample:
+                return { inst.b, -1, false, false, false };
+
             case YdspIrOp::vinsertF:
                 if (inst.a >= 0)
                     return { inst.a, inst.b, false, false, false };
 
                 return {};
+
+            case YdspIrOp::vslideF:
+            case YdspIrOp::vdeinterleaveF:
+            case YdspIrOp::vinterleaveF:
+                return { inst.a, inst.b, false, false, false };
 
             case YdspIrOp::wrapI:
                 if (inst.result != inst.b)
@@ -2403,10 +2470,15 @@ private:
             case YdspIrOp::divF:
             case YdspIrOp::ltUI:
             case YdspIrOp::clampF:
+            case YdspIrOp::copysignF:
+                return { inst.a, inst.b, false, false, false };
+
             case YdspIrOp::powF:
             case YdspIrOp::atan2F:
-            case YdspIrOp::fmodF:
-            case YdspIrOp::copysignF:
+                // A promoted operand is converted before the next one is pushed
+                if (promotesMathCall (*fn, inst.op, is64BitValueType (valueType (inst.a))))
+                    return { inst.a, -1, false, false, false };
+
                 return { inst.a, inst.b, false, false, false };
 
             case YdspIrOp::addI:
@@ -2441,9 +2513,6 @@ private:
                 if (simd)
                     return { inst.a, inst.b, false, false, false };
 
-                return { inst.a, inst.b, false, true, true };
-
-            case YdspIrOp::modF:
                 return { inst.a, inst.b, false, true, true };
 
             case YdspIrOp::lerpF:
@@ -2872,6 +2941,7 @@ private:
         switch (inst.op)
         {
             // ---- float arithmetic ----
+            case YdspIrOp::copysignF:
             case YdspIrOp::addF:
             case YdspIrOp::subF:
             case YdspIrOp::mulF:
@@ -2899,24 +2969,6 @@ private:
                 return true;
             }
 
-            case YdspIrOp::modF:
-            {
-                const auto type = valueType (inst.result);
-                const bool is64 = is64BitValueType (type);
-
-                // a % b = a + (-trunc(a / b)) * b
-                pushValue (inst.a);
-                pushValue (inst.b);
-                emitter.op (floatBinaryOpcode (YdspIrOp::divF, is64));
-                emitter.op (floatTruncOpcode (is64));
-                emitter.op (floatUnaryOpcode (YdspIrOp::negF, is64));
-                pushValue (inst.b);
-                emitter.op (floatBinaryOpcode (YdspIrOp::mulF, is64));
-                pushValue (inst.a);
-                emitter.op (floatBinaryOpcode (YdspIrOp::addF, is64));
-                return true;
-            }
-
             case YdspIrOp::negF:
             case YdspIrOp::absF:
             case YdspIrOp::sqrtF:
@@ -2931,6 +2983,19 @@ private:
                 {
                     pushValue (inst.a);
                     emitter.simdOp (packedFloatUnarySimdOp (inst.op));
+                    return true;
+                }
+
+                const bool rounds = inst.op == YdspIrOp::floorF || inst.op == YdspIrOp::ceilF || inst.op == YdspIrOp::rintF;
+
+                // On x64, V8 rounds a scalar with a roundss that also waits for the old value of its
+                // destination, which can chain every sample to the one before. The packed form doesn't.
+                if (rounds && ! is64BitValueType (type))
+                {
+                    pushValue (inst.a);
+                    emitter.simdOp (YdspWasmEmitter::opF32x4Splat);
+                    emitter.simdOp (packedFloatUnarySimdOp (inst.op));
+                    emitter.f32x4ExtractLane (0);
                     return true;
                 }
 #endif
@@ -3639,6 +3704,33 @@ private:
                     pushCtxLoad (sampleRateOff, YdspValueType::float32Type);
                 return true;
 
+            case YdspIrOp::loadSampleField:
+            case YdspIrOp::loadSample:
+            {
+                const bool audio = inst.op == YdspIrOp::loadSample;
+                pushValue (audio ? inst.b : inst.a);
+                emitter.i32Const (4);
+                emitter.op (YdspWasmEmitter::opI32Shl);
+                pushCtxLoad ((fn->isEventHandler ? eventTransportOff : kernelTransportOff) + YdspContextField::samples, YdspValueType::int32Type);
+                emitter.op (YdspWasmEmitter::opI32Add);
+                if (audio)
+                {
+                    emitter.load (YdspWasmEmitter::opI32Load, 2, 12);
+                    pushValue (inst.a);
+                    emitter.i32Const (2);
+                    emitter.op (YdspWasmEmitter::opI32Shl);
+                    emitter.op (YdspWasmEmitter::opI32Add);
+                    emitter.load (YdspWasmEmitter::opF32Load, 2, 0);
+                }
+                else
+                    emitter.load (loadOpcode (valueType (inst.result)), 2, static_cast<uint32> (inst.memIndex));
+                return true;
+            }
+
+            case YdspIrOp::loadContext:
+                pushCtxLoad ((fn->isEventHandler ? eventTransportOff : kernelTransportOff) + inst.memIndex, valueType (inst.result));
+                return true;
+
             case YdspIrOp::loadEventFieldF:
                 pushCtxLoad (wasmEventPayloadOffset (inst.memIndex), YdspValueType::float32Type);
                 return true;
@@ -3650,6 +3742,14 @@ private:
             case YdspIrOp::storeEventFieldF:
             case YdspIrOp::storeEventFieldI:
                 emitStoreAtOffset (outputEventsOff, outputEventsBaseLocal, wasmEventPayloadOffset (inst.memIndex), inst.a, valueType (inst.a));
+                return true;
+
+            case YdspIrOp::fft:
+            case YdspIrOp::ifft:
+                emitter.localGet (0);
+                emitter.i32Const (inst.memIndex);
+                emitter.i32Const (inst.op == YdspIrOp::ifft ? 1 : 0);
+                emitter.call (static_cast<uint32_t> (transformFunc));
                 return true;
 
             case YdspIrOp::traceInt:
@@ -3973,22 +4073,67 @@ private:
             case YdspIrOp::powF:
             case YdspIrOp::atan2F:
             case YdspIrOp::fmodF:
-            case YdspIrOp::copysignF:
             {
-                const auto operandType = valueType (inst.a);
-                const auto name = std::string (libmBaseName (inst.op)) + (is64BitValueType (operandType) ? "" : "f");
+                const bool is64 = is64BitValueType (valueType (inst.a));
+                const auto name = libmName (*fn, inst.op, is64);
+                const bool isPromoted = promotesMathCall (*fn, inst.op, is64);
 
-                if (isLibmBinaryOp (inst.op))
+                const auto pushArgument = [&] (int value)
                 {
+                    pushValue (value);
+
+                    if (isPromoted)
+                        emitter.op (YdspWasmEmitter::opF64PromoteF32);
+                };
+
+                // For |x| < y the remainder is x, for y <= x < 2*y the exact x-y. A phasor seldom needs more.
+                const bool isFloatRemainder = inst.op == YdspIrOp::fmodF && ! is64;
+
+                if (isFloatRemainder)
+                {
+                    const auto pushDifference = [&]
+                    {
+                        pushValue (inst.a);
+                        pushValue (inst.b);
+                        emitter.op (YdspWasmEmitter::opF32Sub);
+                    };
+
+                    pushValue (inst.a);
+                    emitter.op (YdspWasmEmitter::opF32Abs);
+                    pushValue (inst.b);
+                    emitter.op (YdspWasmEmitter::opF32Lt);
+                    emitter.ifValue (ValType::f32);
+                    pushValue (inst.a);
+                    emitter.else_();
+
                     pushValue (inst.a);
                     pushValue (inst.b);
-                }
-                else
-                {
-                    pushValue (inst.a);
+                    emitter.op (YdspWasmEmitter::opF32Ge);
+                    pushDifference();
+                    pushValue (inst.b);
+                    emitter.op (YdspWasmEmitter::opF32Lt);
+                    emitter.op (YdspWasmEmitter::opI32And);
+                    emitter.ifValue (ValType::f32);
+                    pushDifference();
+                    emitter.else_();
                 }
 
+                pushArgument (inst.a);
+
+                if (isLibmBinaryOp (inst.op))
+                    pushArgument (inst.b);
+
                 emitter.call (static_cast<uint32_t> (libmFuncIndex[name]));
+
+                if (isPromoted)
+                    emitter.op (YdspWasmEmitter::opF32DemoteF64);
+
+                if (isFloatRemainder)
+                {
+                    emitter.end();
+                    emitter.end();
+                }
+
                 return true;
             }
             default:
@@ -4038,6 +4183,36 @@ private:
 
                 pushValue (inst.a);
                 emitter.f32x4ExtractLane (static_cast<uint32_t> (inst.memIndex));
+                return true;
+            }
+
+            case YdspIrOp::vdeinterleaveF:
+            {
+                static const uint8_t even[16] = { 0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27 };
+                static const uint8_t odd[16] = { 4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31 };
+                pushValue (inst.a);
+                pushValue (inst.b);
+                emitter.i8x16Shuffle (inst.memIndex == 1 ? odd : even);
+                return true;
+            }
+
+            case YdspIrOp::vinterleaveF:
+            {
+                static const uint8_t low[16] = { 0, 1, 2, 3, 16, 17, 18, 19, 4, 5, 6, 7, 20, 21, 22, 23 };
+                static const uint8_t high[16] = { 8, 9, 10, 11, 24, 25, 26, 27, 12, 13, 14, 15, 28, 29, 30, 31 };
+                pushValue (inst.a);
+                pushValue (inst.b);
+                emitter.i8x16Shuffle (inst.memIndex == 1 ? high : low);
+                return true;
+            }
+
+            case YdspIrOp::vslideF:
+            {
+                static const uint8_t slideMask[16] = { 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27 };
+
+                pushValue (inst.a);
+                pushValue (inst.b);
+                emitter.i8x16Shuffle (slideMask);
                 return true;
             }
 
@@ -4128,6 +4303,9 @@ private:
     std::map<std::string, int> libmFuncIndex;
 
     // The output-event commit import, only added when the function uses it.
+    bool usesTransform = false;
+    int transformType = 0;
+    int transformFunc = 0;
     bool usesTrace = false;
     int traceQueueOff = 0;
     int traceIntType = 0, traceFloatType = 0, traceCommitType = 0;

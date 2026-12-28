@@ -1,0 +1,35 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+// Either range may descend. Extrapolate unless the input range has zero width.
+func mapLinear<T> (value: T, inStart: T, inEnd: T, outStart: T, outEnd: T): T {
+    if (inStart == inEnd || outStart == outEnd) { return outStart; }
+    return lerp (outStart, outEnd, (value - inStart) / (inEnd - inStart));
+}
+
+// Clamp in normalized space so the first endpoint always corresponds to zero.
+func toNormalized<T> (value: T, first: T, last: T): T {
+    return clamp (mapLinear (value, first, last, T (0), T (1)), T (0), T (1));
+}
+
+func fromNormalized<T> (value: T, first: T, last: T): T {
+    return lerp (first, last, clamp (value, T (0), T (1)));
+}

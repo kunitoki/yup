@@ -50,7 +50,17 @@
  #pragma GCC diagnostic ignored "-Wattributes"
 #endif
 
+#define Sleef_sincosf4_u10 Sleef_sincosf4_u10_pair
 #include "upstream/src/libm/sleefsimdsp.c"
+#undef Sleef_sincosf4_u10
+
+// Avoid platform-specific aggregate return conventions at the JIT boundary.
+vfloat Sleef_sincosf4_u10 (vfloat x, vfloat* cosine)
+{
+    const vfloat2 pair = Sleef_sincosf4_u10_pair (x);
+    *cosine = vf2gety_vf_vf2 (pair);
+    return vf2getx_vf_vf2 (pair);
+}
 
 #if __clang__
  #pragma clang diagnostic pop

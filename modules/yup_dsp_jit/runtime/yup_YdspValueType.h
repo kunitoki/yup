@@ -36,6 +36,15 @@ enum class YdspValueType
 };
 
 //==============================================================================
+/** One reloadable slot. A zero array length denotes a scalar. */
+struct YdspPersistentState
+{
+    String name;
+    YdspValueType type = YdspValueType::float32Type;
+    int arraySize = 0;
+    size_t byteOffset = 0;
+};
+
 /** A compile-time constant value with its resolved type (param/state defaults). */
 struct YdspConstValue
 {
@@ -85,7 +94,8 @@ enum class YdspEndpointKind
 /** The built-in event shapes of the YDSP language.
 
     Note that `midi` is the graph-scope shape ("there is MIDI coming in") and
-    carries no payload.
+    carries no payload. The seven channel shapes carry .channel, and noteOn
+    through slide also carry .noteId.
 */
 enum class YdspEventShape
 {
@@ -96,11 +106,15 @@ enum class YdspEventShape
     pressure,      // .pressure
     slide,         // .slide
     controlChange, // .control, .value
-    programChange  // .program
+    programChange, // .program
+    sysEx,         // .size, .word0 through .word3
+    ump            // .word0 through .word3
 };
 
-/** The number of processor-scope event shapes (every shape but `midi`). */
-inline constexpr int numProcessorEventShapes = 7;
+/** Program-local shape tags follow the stable built-in MIDI tags. */
+inline constexpr int numBuiltinEventShapes = static_cast<int> (YdspEventShape::ump);
+inline constexpr int maxCustomEventShapes = 4;
+inline constexpr int numProcessorEventShapes = numBuiltinEventShapes + maxCustomEventShapes;
 
 /** The dense 0-based index of a processor-scope shape, or -1 for `midi`.
 
@@ -108,7 +122,8 @@ inline constexpr int numProcessorEventShapes = 7;
 */
 inline constexpr int eventShapeIndex (YdspEventShape shape) noexcept
 {
-    return static_cast<int> (shape) - 1;
+    const auto tag = static_cast<int> (shape);
+    return tag > 0 && tag <= numProcessorEventShapes ? tag - 1 : -1;
 }
 
 //==============================================================================
@@ -140,16 +155,13 @@ enum class YdspMonoPriority
 /** The sinc half-width every oversampled node's resampler is built with.
 
     Named so the latency figure below is *derived* from the same constant the
-    runtime instantiates its `yup::Oversampler` with, rather than restated. */
+    runtime instantiates its `yup::SincOversampler` with, rather than restated. */
 inline constexpr int ydspOversamplerSincRadius = 8;
 
-/** The group delay of an oversampled node, in input-rate samples.
+/** The round-trip group delay of an oversampled node, in input-rate samples.
 
-    `yup::Oversampler::getLatencyInSamples()` is `2 * SincRadius`: the resampler
-    contributes SincRadius going up and SincRadius coming back down. It does not
-    depend on the oversampling factor, so this is the same integer for `* 2`,
-    `* 4` and `* 8` - and it is linear phase and exactly integral, which is what
-    lets a plain integer delay compensate it perfectly. */
+    Each direction contributes one sinc radius, independent of the oversampling
+    factor. A generator only needs the output stage. */
 inline constexpr int ydspOversamplerLatencySamples = 2 * ydspOversamplerSincRadius;
 
 //==============================================================================

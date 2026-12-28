@@ -29,11 +29,19 @@ namespace yup
 {
 
 //==============================================================================
-/** Maps one identifier to another during a deep clone (subgraph inlining). */
-using YdspRenameMap = std::unordered_map<String, String>;
+/** Maps identifiers to new ones during a deep clone (subgraph fusion). Functions
+    and struct types have a namespace of their own, so a value can share a name
+    with one of them. */
+struct YdspRenameMap
+{
+    using Names = std::unordered_map<String, String>;
+
+    Names values;  // endpoints, states and locals
+    Names callees; // functions and struct types
+};
 
 /** Applies `renames` to `name`, or returns `name` unchanged. */
-inline String ydspRenamedTo (const YdspRenameMap& renames, const String& name)
+inline String ydspRenamedTo (const YdspRenameMap::Names& renames, const String& name)
 {
     const auto entry = renames.find (name);
     return entry == renames.end() ? name : entry->second;
@@ -46,8 +54,8 @@ inline String ydspRenamedTo (const YdspRenameMap& renames, const String& name)
 // live here now, parameterised by an optional rename map (nullptr = verbatim).
 //
 // A rename applies to identifier spellings only - expression text except the
-// head of a `member` access (`a.b` keeps `a`, renames `b` through the child
-// expression), and a statement's declared/assigned name.
+// field of a `member` access (`a.b` renames `a` through the child expression,
+// keeps `b`), and a statement's declared/assigned name.
 
 YdspExprPtr ydspCloneExpr (const YdspExpr& source, const YdspRenameMap* renames = nullptr);
 YdspStmtPtr ydspCloneStmt (const YdspStmt& source, const YdspRenameMap* renames = nullptr);
@@ -62,9 +70,10 @@ inline YdspExprPtr ydspCloneExpr (const YdspExpr& source, const YdspRenameMap* r
     copy->integer = source.integer;
     copy->flag = source.flag;
     copy->op = source.op;
+    copy->vectorWidth = source.functionIndex < 0 ? source.vectorWidth : 0;
 
     copy->text = renames != nullptr && source.kind != YdspExprKind::member
-                   ? ydspRenamedTo (*renames, source.text)
+                   ? ydspRenamedTo (source.kind == YdspExprKind::call ? renames->callees : renames->values, source.text)
                    : source.text;
 
     for (const auto& child : source.children)
@@ -82,11 +91,15 @@ inline YdspStmtPtr ydspCloneStmt (const YdspStmt& source, const YdspRenameMap* r
 
     copy->kind = source.kind;
     copy->location = source.location;
-    copy->name = renames != nullptr ? ydspRenamedTo (*renames, source.name) : source.name;
+    copy->name = renames != nullptr ? ydspRenamedTo (renames->values, source.name) : source.name;
     copy->isLet = source.isLet;
     copy->hasDeclType = source.hasDeclType;
     copy->declType = source.declType;
+    copy->vectorWidth = source.vectorWidth;
+    copy->structName = renames != nullptr ? ydspRenamedTo (renames->callees, source.structName) : source.structName;
     copy->isMatchSelector = source.isMatchSelector;
+    for (const auto& name : source.tupleNames)
+        copy->tupleNames.push_back (renames != nullptr ? ydspRenamedTo (renames->values, name) : name);
 
     const auto expr = [renames] (const YdspExprPtr& e)
     {
@@ -98,15 +111,19 @@ inline YdspStmtPtr ydspCloneStmt (const YdspStmt& source, const YdspRenameMap* r
         return s != nullptr ? ydspCloneStmt (*s, renames) : YdspStmtPtr {};
     };
 
+    copy->isStaticIf = source.isStaticIf;
     copy->cond = expr (source.cond);
     copy->thenStmt = stmt (source.thenStmt);
     copy->elseStmt = stmt (source.elseStmt);
+    copy->isStaticFor = source.isStaticFor;
     copy->startExpr = expr (source.startExpr);
     copy->endExpr = expr (source.endExpr);
     copy->body = stmt (source.body);
     copy->target = expr (source.target);
     copy->value = expr (source.value);
     copy->returnExpr = expr (source.returnExpr);
+    for (const auto& value : source.tupleValues)
+        copy->tupleValues.push_back (expr (value));
 
     copy->traceParts = source.traceParts;
     for (const auto& value : source.traceValues)
@@ -124,13 +141,53 @@ inline YdspStmtPtr ydspCloneStmt (const YdspStmt& source, const YdspRenameMap* r
     return copy;
 }
 
+/** Clones a helper for imports, specialization or fusion, keeping parameter names local. */
+inline YdspFuncDecl ydspCloneFunction (const YdspFuncDecl& func, const YdspRenameMap* renames = nullptr)
+{
+    YdspFuncDecl copy;
+    copy.name = func.name;
+    copy.location = func.location;
+    copy.params = func.params;
+    copy.paramStructs = func.paramStructs;
+    copy.viewParams = func.viewParams;
+    copy.inferredParams = func.inferredParams;
+    copy.paramWidths = func.paramWidths;
+    copy.returnType = func.returnType;
+    copy.returnStruct = renames != nullptr ? ydspRenamedTo (renames->callees, func.returnStruct) : func.returnStruct;
+    copy.returnWidth = func.returnWidth;
+    copy.tupleTypes = func.tupleTypes;
+    copy.hasReturnType = func.hasReturnType;
+
+    YdspRenameMap bodyRenames;
+    if (renames != nullptr)
+    {
+        copy.name = ydspRenamedTo (renames->callees, func.name);
+        for (auto& [index, name] : copy.paramStructs)
+            name = ydspRenamedTo (renames->callees, name);
+        bodyRenames = *renames;
+
+        // A parameter hides the value it is named after, but must not hide one renamed to its name.
+        for (auto& param : copy.params)
+        {
+            const auto name = "_p_" + param.first;
+            bodyRenames.values[param.first] = name;
+            param.first = name;
+        }
+    }
+    for (const auto& statement : func.body)
+        copy.body.push_back (statement != nullptr ? ydspCloneStmt (*statement, renames != nullptr ? &bodyRenames : nullptr) : nullptr);
+    return copy;
+}
+
 //==============================================================================
 // Shared child enumeration for the recursive walks (recursion detection, the
 // rename walk, constant substitution). Each walker keeps its own semantics but
 // no longer re-iterates the AST node's child fields with its own loop.
 
+namespace YdspAstDetail
+{
 template <typename F>
-inline void ydspForEachSubExpr (const YdspExpr& expr, F&& visit)
+inline void forEachSubExpr (const YdspExpr& expr, F&& visit)
 {
     for (const auto& child : expr.children)
         if (child != nullptr)
@@ -142,12 +199,16 @@ inline void ydspForEachSubExpr (const YdspExpr& expr, F&& visit)
 }
 
 template <typename F>
-inline void ydspForEachSubExpr (const YdspStmt& stmt, F&& visit)
+inline void forEachSubExpr (const YdspStmt& stmt, F&& visit)
 {
-    for (const auto* subExpr : { stmt.cond.get(), stmt.startExpr.get(), stmt.endExpr.get(),
-                                 stmt.target.get(), stmt.value.get(), stmt.returnExpr.get() })
+    for (auto* subExpr : { stmt.cond.get(), stmt.startExpr.get(), stmt.endExpr.get(),
+                           stmt.target.get(), stmt.value.get(), stmt.returnExpr.get() })
         if (subExpr != nullptr)
             visit (*subExpr);
+
+    for (const auto& value : stmt.tupleValues)
+        if (value != nullptr)
+            visit (*value);
 
     for (const auto& value : stmt.traceValues)
         if (value != nullptr)
@@ -159,9 +220,9 @@ inline void ydspForEachSubExpr (const YdspStmt& stmt, F&& visit)
 }
 
 template <typename F>
-inline void ydspForEachSubStmt (const YdspStmt& stmt, F&& visit)
+inline void forEachSubStmt (const YdspStmt& stmt, F&& visit)
 {
-    for (const auto* subStmt : { stmt.thenStmt.get(), stmt.elseStmt.get(), stmt.body.get() })
+    for (auto* subStmt : { stmt.thenStmt.get(), stmt.elseStmt.get(), stmt.body.get() })
         if (subStmt != nullptr)
             visit (*subStmt);
 
@@ -170,47 +231,43 @@ inline void ydspForEachSubStmt (const YdspStmt& stmt, F&& visit)
             visit (*child);
 }
 
-// Non-const overloads for the mutating walks (rename / substitute).
+} // namespace YdspAstDetail
+
+// A const unique_ptr does not propagate constness to its child.
+template <typename F>
+inline void ydspForEachSubExpr (const YdspExpr& expr, F&& visit)
+{
+    YdspAstDetail::forEachSubExpr (expr, [&] (const YdspExpr& child) { visit (child); });
+}
+
+template <typename F>
+inline void ydspForEachSubExpr (const YdspStmt& stmt, F&& visit)
+{
+    YdspAstDetail::forEachSubExpr (stmt, [&] (const YdspExpr& child) { visit (child); });
+}
+
+template <typename F>
+inline void ydspForEachSubStmt (const YdspStmt& stmt, F&& visit)
+{
+    YdspAstDetail::forEachSubStmt (stmt, [&] (const YdspStmt& child) { visit (child); });
+}
 
 template <typename F>
 inline void ydspForEachSubExpr (YdspExpr& expr, F&& visit)
 {
-    for (auto& child : expr.children)
-        if (child != nullptr)
-            visit (*child);
-
-    for (auto& override : expr.overrides)
-        if (override.second != nullptr)
-            visit (*override.second);
+    YdspAstDetail::forEachSubExpr (expr, visit);
 }
 
 template <typename F>
 inline void ydspForEachSubExpr (YdspStmt& stmt, F&& visit)
 {
-    for (auto* subExpr : { stmt.cond.get(), stmt.startExpr.get(), stmt.endExpr.get(),
-                           stmt.target.get(), stmt.value.get(), stmt.returnExpr.get() })
-        if (subExpr != nullptr)
-            visit (*subExpr);
-
-    for (auto& value : stmt.traceValues)
-        if (value != nullptr)
-            visit (*value);
-
-    for (auto& field : stmt.emitFields)
-        if (field.second != nullptr)
-            visit (*field.second);
+    YdspAstDetail::forEachSubExpr (stmt, visit);
 }
 
 template <typename F>
 inline void ydspForEachSubStmt (YdspStmt& stmt, F&& visit)
 {
-    for (auto* subStmt : { stmt.thenStmt.get(), stmt.elseStmt.get(), stmt.body.get() })
-        if (subStmt != nullptr)
-            visit (*subStmt);
-
-    for (auto& child : stmt.children)
-        if (child != nullptr)
-            visit (*child);
+    YdspAstDetail::forEachSubStmt (stmt, visit);
 }
 
 } // namespace yup

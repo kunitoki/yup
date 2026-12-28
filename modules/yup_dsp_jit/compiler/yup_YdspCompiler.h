@@ -45,6 +45,14 @@ public:
     YdspCompiler (YdspCompiler&&) = default;
     YdspCompiler& operator= (YdspCompiler&&) = default;
 
+    /** Lists the versioned import names embedded in this compiler, in lexical order. */
+    static StringArray getStandardLibraryModules();
+
+    /** Returns the original YDSP text for an exact import name, e.g. std.math.Units.
+        Returns an empty string for an unknown name. No filesystem access is required.
+    */
+    static String getStandardLibrarySource (StringRef name);
+
     //==============================================================================
     /** Parses, resolves imports, and checks semantics without generating code.
         Processor and function libraries do not need a graph. Sources containing
@@ -53,10 +61,16 @@ public:
     */
     Result validate (StringRef source, const YdspCompileOptions& options = {}, StringRef importBasePath = {}, ThreadPool* threadPool = nullptr);
 
+    /** Checks a project without generating code, and reports what compileProject()
+        reports about its sources. Unsaved files, the manifest included, may be
+        supplied through options.sourceOverrides.
+    */
+    Result validateProject (const File& projectFile, const YdspCompileOptions& options = {});
+
     //==============================================================================
     /** Compiles YDSP source text into a runnable graph.
 
-        `import` directives in the source resolve relative to the directory of
+        `std.*` imports use the embedded standard library. Other imports resolve relative to the directory of
         the importing file: nested imports inside an imported file resolve
         against that file's own folder, and the top-level source resolves
         against `importBasePath`. Pass the directory (or the file path) of the
@@ -102,7 +116,8 @@ public:
     /** Compiles a project's selected processor or graph into a self-contained bundle.
         Explicit imports are resolved relative to their source files. mainOverride,
         when nonempty, replaces the manifest's main. No source files are needed
-        when instantiating the resulting bundle.
+        when instantiating the resulting bundle. Declared samples must exist
+        and be nonempty. Their original bytes are available via YdspBundle::getSamples().
     */
     ResultValue<YdspBundle> compileProjectBundle (const File& projectFile, const YdspBundleCompileOptions& options, StringRef mainOverride = {}, ThreadPool* threadPool = nullptr);
 
@@ -118,7 +133,7 @@ public:
 
         The two are what `yup_add_ydsp_patch` builds and YdspPatch::fromGenerated
         runs: nothing of the compiler is needed where they do. The patch is
-        optimized as for the JIT, for four lanes on every target. Imports
+        optimized as for the JIT, for the chosen deployment target. Imports
         resolve as in compile().
 
         @see YdspGenerateOptions, YdspPatch
@@ -134,7 +149,12 @@ public:
     /** Returns the diagnostics of the most recent compile. */
     const YdspDiagnostics& getDiagnostics() const noexcept;
 
-    /** Returns the native-code report of the most recent compile.
+    /** Returns the sample bindings of the last project compilation in slot order.
+        The host decodes and binds these before preparation. The list is cleared
+        by the next compilation and is empty for plain sources and loaded bundles. */
+    const std::vector<YdspProject::SampleResource>& getProjectSamples() const noexcept;
+
+    /** Returns the report of the most recent compile or C11 generation.
 
         When the most recent options did not request a report, this returns an
         empty report whose generatedCodeSize and compileTimeMilliseconds are 0.
@@ -143,6 +163,8 @@ public:
 
 private:
     friend class YdspBundle;
+
+    ResultValue<std::unique_ptr<YdspAudioGraph>> compileProjectInternal (const File& projectFile, const YdspCompileOptions& options, StringRef mainOverride, ThreadPool* threadPool, bool validationOnly);
 
     ResultValue<std::unique_ptr<YdspAudioGraph>> compileInternal (StringRef source, const YdspCompileOptions& options, StringRef importBasePath, ThreadPool* threadPool, YdspBundle* bundleOutput, const YdspBundle* bundleInput, const YdspBundleCompileOptions* bundleOptions, const YdspProject* project = nullptr, StringRef mainOverride = {}, bool validationOnly = false, YdspGeneratedSource* generatedOutput = nullptr, const YdspGenerateOptions* generateOptions = nullptr);
 

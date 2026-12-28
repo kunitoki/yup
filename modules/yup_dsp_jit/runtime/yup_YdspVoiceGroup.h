@@ -40,11 +40,33 @@ class YdspVoiceGroup
 {
 public:
     //==============================================================================
+    /** IDs are local to a graph input or emitting node. Anonymous emits
+        retain pitch matching without sharing the explicit ID namespace. */
+    struct NoteKey
+    {
+        enum class Origin
+        {
+            midi,
+            host,
+            emitted,
+            anonymous
+        };
+
+        Origin origin = Origin::midi;
+        int source = 0;
+        int32 id = 0;
+
+        bool operator== (const NoteKey&) const = default;
+        bool isExplicit() const noexcept { return origin == Origin::host || origin == Origin::emitted; }
+        int32 publicId() const noexcept { return origin == Origin::anonymous ? 0 : id; }
+    };
+
     /** A voice, and the note it plays. */
     struct Voice
     {
-        uint16 noteId = 0;        // MPENote::noteID of the owning note (0 = none)
-        int currentPitch = -1;    // for the note-off dispatched on a steal
+        NoteKey noteId;
+        float currentPitch = -1.0f; // for the note-off dispatched on a steal
+        int channel = 0;
         int eventInputIndex = -1; // the origin event input that triggered the note
         bool held = false;        // the note is sounding (key down or sustained)
         uint64 triggerOrder = 0;  // monotonically increasing trigger stamp
@@ -54,11 +76,12 @@ public:
     /** A key held down in mono mode, which sounds again when a later one is released. */
     struct HeldNote
     {
-        uint16 noteId = 0;
-        int pitch = 0;
+        NoteKey noteId;
+        float pitch = 0.0f;
         float velocity = 0.0f;
         float bend = 0.0f;
         int eventInputIndex = -1;
+        int channel = 0;
     };
 
     //==============================================================================
@@ -66,16 +89,16 @@ public:
     YdspVoiceGroup (const String& nameToUse, int voiceCountToUse, YdspVoiceMode voiceModeToUse, YdspVoiceStealing stealingToUse, YdspMonoPriority monoPriorityToUse);
 
     //==============================================================================
-    /** Returns the voice a new note takes: the free one released the longest ago, or
+    /** A repeated explicit ID retriggers its slot. Otherwise take the free one released the longest ago, or
         with every voice playing the one the stealing policy gives up. Returns -1
         when the note is to be ignored. */
-    int chooseVoice() const noexcept;
+    int chooseVoice (NoteKey noteId, int eventInputIndex) const noexcept;
 
     /** Returns the voice playing a note of an event input, or -1. */
-    int findVoice (uint16 noteId, int eventInputIndex) const noexcept;
+    int findVoice (NoteKey noteId, int eventInputIndex) const noexcept;
 
     /** Makes a voice play a note. */
-    void holdVoice (int voice, uint16 noteId, int pitch, int eventInputIndex) noexcept;
+    void holdVoice (int voice, NoteKey noteId, float pitch, int eventInputIndex, int channel) noexcept;
 
     /** Releases the note of a voice. */
     void releaseVoice (int voice) noexcept;
@@ -94,7 +117,10 @@ public:
     bool addHeldNote (const HeldNote& note) noexcept;
 
     /** Forgets a key of mono mode. Returns false when it was not held down. */
-    bool removeHeldNote (uint16 noteId, int eventInputIndex) noexcept;
+    bool removeHeldNote (NoteKey noteId, int eventInputIndex) noexcept;
+
+    /** Updates the bend for a later mono fallback. Returns false for an unknown key. */
+    bool updateHeldBend (NoteKey noteId, int eventInputIndex, float bend) noexcept;
 
     /** Returns the index of the held key that sounds in mono mode, or -1 without one. */
     int chooseHeldNote() const noexcept;
@@ -118,6 +144,8 @@ public:
     std::vector<int> members; // runtime node indices sharing these voices
 
 private:
+    int findHeldNote (NoteKey noteId, int eventInputIndex) const noexcept;
+
     static constexpr int maxHeldNotes = 16;
 
     std::vector<Voice> voices;

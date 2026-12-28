@@ -5,6 +5,8 @@
   One key of the keyboard per drum C-4 (kick), C#4 (snare), D-4 (hat), D#4 (tom).
 */
 
+import std.synth.Noise as random;
+
 declare name "Digital Drums";
 declare description "A digital drum voice split into clean and oversampled-clipped paths, with the 48-sample skew compensated.";
 
@@ -151,8 +153,8 @@ processor DrumVoice {
 
         float osc = sin (phase * 2.0 * pi);
 
-        rng = int (int64 (rng) * 1664525 + 1013904223);
-        float noise = float (rng >> 8) * 1.1920929e-7;
+        let (noise, nextSeed) = random.white (rng);
+        rng = nextSeed;
 
         float nk = 1.0 - exp (-2.0 * pi * 1200.0 * samplePeriod);
         nz = nz + nk * (noise - nz);
@@ -170,7 +172,7 @@ processor CleanPath {
     input stream in;
     output stream out;
 
-    input parameter float level = 0.5 [[ name: "Clean Level", min: 0.0, max: 2.0, smoothing: 0.02 ]];
+    input parameter float level = 0.65 [[ name: "Clean Level", min: 0.0, max: 2.0, smoothing: 0.02 ]];
 
     process { out = in * level; }
 }
@@ -179,8 +181,8 @@ processor HardClip {
     input stream in;
     output stream out;
 
-    input parameter float drive = 4.0 [[ name: "Drive", min: 1.0, max: 20.0, smoothing: 0.02 ]];
-    input parameter float level = 0.5 [[ name: "Drive Level", min: 0.0, max: 2.0, smoothing: 0.02 ]];
+    input parameter float drive = 2.5 [[ name: "Drive", min: 1.0, max: 20.0, smoothing: 0.02 ]];
+    input parameter float level = 0.25 [[ name: "Drive Level", min: 0.0, max: 2.0, smoothing: 0.02 ]];
 
     process { out = clamp (in * drive, -1.0, 1.0) * level; }
 }

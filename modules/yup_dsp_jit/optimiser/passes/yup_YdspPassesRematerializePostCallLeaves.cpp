@@ -26,9 +26,13 @@ namespace yup
 
 void YdspOptimizer::rematerializePostCallLeaves (YdspIrFunction& fn)
 {
-    const auto isLeafDef = [] (YdspIrOp op) noexcept
+    std::unordered_set<int> storedParamSlots;
+
+    // A parameter the function stores to no longer holds the value it had when it was read.
+    const auto isLeafDef = [&storedParamSlots] (const YdspIrInst& def)
     {
-        return op == YdspIrOp::constF || op == YdspIrOp::constI || op == YdspIrOp::loadParam;
+        return def.op == YdspIrOp::constF || def.op == YdspIrOp::constI
+            || (def.op == YdspIrOp::loadParam && storedParamSlots.count (def.a) == 0);
     };
 
     std::vector<std::pair<int, int>> defs (fn.valueTypes.size(), { -1, -1 });
@@ -38,6 +42,9 @@ void YdspOptimizer::rematerializePostCallLeaves (YdspIrFunction& fn)
     {
         for (size_t i = 0; i < fn.blocks[b].insts.size(); ++i)
         {
+            if (fn.blocks[b].insts[i].op == YdspIrOp::storeParam)
+                storedParamSlots.insert (fn.blocks[b].insts[i].memIndex);
+
             const auto result = fn.blocks[b].insts[i].result;
 
             if (result < 0 || static_cast<size_t> (result) >= defs.size())
@@ -150,7 +157,9 @@ void YdspOptimizer::rematerializePostCallLeaves (YdspIrFunction& fn)
                         }
                     }
 
-                    if ((! isLeafDef (def.op) && ! rematerializeDifference)
+                    const bool broadcast = def.op == YdspIrOp::vsplat && def.a >= 0 && static_cast<size_t> (def.a) < defs.size() && ! multiDef[def.a]
+                                        && defs[def.a].first >= 0 && defs[def.a].first < loop.headerBlock;
+                    if ((! isLeafDef (def) && ! rematerializeDifference && ! broadcast)
                         || (def.op == YdspIrOp::loadParam && region + 1 < calls.size()))
                         return;
 

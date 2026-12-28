@@ -27,7 +27,7 @@ on:
 env:
   ACTION_RUNNER: github-actions
   CCACHE_SIZE_TESTS: '{"Debug": "800M", "Release": "200M"}'
-  CCACHE_SIZE_EXAMPLES: '{"graphics": "400M", "plugin": "200M", "console": "25M"}'
+  CCACHE_SIZE_EXAMPLES: '{"graphics": "400M", "plugin": "200M"}'
   CCACHE_SIZE_EXAMPLE: 150M
 
 jobs:

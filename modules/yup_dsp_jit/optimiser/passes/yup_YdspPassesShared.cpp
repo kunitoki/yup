@@ -27,6 +27,85 @@ namespace yup
 namespace
 {
 
+template <typename Callback>
+void forEachValueOperand (const YdspIrInst& inst, Callback&& callback)
+{
+    if (ydspFirstOperandIsSlot (inst.op))
+        return;
+
+    if (inst.a >= 0)
+        callback (inst.a);
+
+    if (inst.b >= 0)
+        callback (inst.b);
+
+    if (inst.c >= 0)
+        callback (inst.c);
+}
+
+// Recover the loop arguments after SSA lowering, on the body the transform
+// will actually rewrite. A read on the defining instruction sees the old value.
+struct LoopValue
+{
+    int definitions = 0, outsideDefinitions = 0;
+    int uses = 0, outsideUses = 0;
+    int firstDefinition = -1, firstUse = -1;
+    bool definedInHeader = false;
+
+    bool definedOnce() const noexcept { return definitions + outsideDefinitions == 1; }
+    bool readsIncoming() const noexcept { return firstUse >= 0 && firstUse <= firstDefinition; }
+    bool crossesBoundary() const noexcept { return definitions > 0 && (readsIncoming() || outsideDefinitions || outsideUses); }
+    bool isLocal() const noexcept { return definitions == 1 && ! crossesBoundary(); }
+};
+
+bool analyseLoopValues (const YdspIrFunction& fn, int header, int body, std::vector<LoopValue>& values)
+{
+    const int count = static_cast<int> (fn.valueTypes.size());
+    values.assign (fn.valueTypes.size(), {});
+    for (int b = 0; b < static_cast<int> (fn.blocks.size()); ++b)
+    {
+        const auto& block = fn.blocks[b];
+        const auto read = [&] (int v, int index)
+        {
+            auto& value = values[v];
+            if (b != body)
+                ++value.outsideUses;
+            else if (++value.uses == 1)
+                value.firstUse = index;
+        };
+        for (int i = 0; i < static_cast<int> (block.insts.size()); ++i)
+        {
+            const auto& inst = block.insts[i];
+            if (inst.result >= count || inst.op == YdspIrOp::phi)
+                return false;
+            if (inst.result >= 0)
+            {
+                auto& value = values[inst.result];
+                value.definedInHeader |= b == header;
+                if (b != body)
+                    ++value.outsideDefinitions;
+                else if (++value.definitions == 1)
+                    value.firstDefinition = i;
+            }
+            bool valid = true;
+            forEachValueOperand (inst, [&] (int v)
+            {
+                if (v >= count)
+                    valid = false;
+                else
+                    read (v, i);
+            });
+            if (! valid)
+                return false;
+        }
+        if (block.termCond >= count)
+            return false;
+        if (block.termCond >= 0)
+            read (block.termCond, static_cast<int> (block.insts.size()));
+    }
+    return true;
+}
+
 bool hasValueResult (YdspIrOp op)
 {
     switch (op)
@@ -36,6 +115,9 @@ bool hasValueResult (YdspIrOp op)
         case YdspIrOp::constB:
         case YdspIrOp::loadBlockSize:
         case YdspIrOp::loadSampleRate:
+        case YdspIrOp::loadSample:
+        case YdspIrOp::loadSampleField:
+        case YdspIrOp::loadContext:
         case YdspIrOp::loadParam:
         case YdspIrOp::loadParamOut:
         case YdspIrOp::loadStateF:
@@ -50,7 +132,6 @@ bool hasValueResult (YdspIrOp op)
         case YdspIrOp::subF:
         case YdspIrOp::mulF:
         case YdspIrOp::divF:
-        case YdspIrOp::modF:
         case YdspIrOp::negF:
         case YdspIrOp::addI:
         case YdspIrOp::subI:
@@ -58,6 +139,7 @@ bool hasValueResult (YdspIrOp op)
         case YdspIrOp::divI:
         case YdspIrOp::modI:
         case YdspIrOp::negI:
+        case YdspIrOp::wrapI:
         case YdspIrOp::minI:
         case YdspIrOp::maxI:
         case YdspIrOp::absI:
@@ -87,6 +169,9 @@ bool hasValueResult (YdspIrOp op)
         case YdspIrOp::itof:
         case YdspIrOp::ftoi:
         case YdspIrOp::extI:
+        case YdspIrOp::truncI:
+        case YdspIrOp::extF:
+        case YdspIrOp::truncF:
         case YdspIrOp::absF:
         case YdspIrOp::sqrtF:
         case YdspIrOp::floorF:
@@ -118,6 +203,7 @@ bool hasValueResult (YdspIrOp op)
         case YdspIrOp::acoshF:
         case YdspIrOp::atanhF:
         case YdspIrOp::roundF:
+        case YdspIrOp::copysignF:
         case YdspIrOp::selectB:
         case YdspIrOp::movF:
         case YdspIrOp::movI:
@@ -126,6 +212,9 @@ bool hasValueResult (YdspIrOp op)
         case YdspIrOp::bitcastItoF:
         case YdspIrOp::vinsertF:
         case YdspIrOp::vextractF:
+        case YdspIrOp::vslideF:
+        case YdspIrOp::vdeinterleaveF:
+        case YdspIrOp::vinterleaveF:
         case YdspIrOp::phi:
             return true;
 
@@ -145,6 +234,58 @@ bool hasValueResult (YdspIrOp op)
 bool isConstantOp (YdspIrOp op)
 {
     return op == YdspIrOp::constF || op == YdspIrOp::constI || op == YdspIrOp::constB;
+}
+
+bool isPackedFloatOp (YdspIrOp op, bool allowVectorMath, bool allowPackedFma, bool allowFastMath) noexcept
+{
+    switch (op)
+    {
+        case YdspIrOp::addF:
+        case YdspIrOp::subF:
+        case YdspIrOp::mulF:
+        case YdspIrOp::divF:
+        case YdspIrOp::minF:
+        case YdspIrOp::maxF:
+        case YdspIrOp::negF:
+        case YdspIrOp::absF:
+        case YdspIrOp::sqrtF:
+        case YdspIrOp::floorF:
+        case YdspIrOp::ceilF:
+        case YdspIrOp::rintF:
+        case YdspIrOp::clampF:
+        case YdspIrOp::lerpF:
+        case YdspIrOp::movF:
+            return true;
+
+        default:
+            break;
+    }
+
+    // A spelled fma()/fmsub() may widen only when the target actually has a
+    // packed fused multiply-add: x86's vector FMA lowering emits vfmadd213ps
+    // unconditionally, so an SSE2 target would fault on the widened loop (the
+    // contraction pass forms widened fmaF under the same flag).
+    if (allowPackedFma)
+    {
+        switch (op)
+        {
+            case YdspIrOp::fmaF:
+            case YdspIrOp::fmsubF:
+                return true;
+
+            default:
+                break;
+        }
+    }
+
+    // The SLEEF-backed transcendental family: only reachable once the target
+    // reported vector math (native builds link sleef_library). Under fastMath,
+    // the 9 IR-lowered transcendentals run inline without SLEEF on every
+    // SIMD target (including AVX2 8-lane and WASM SIMD128).
+    if (allowFastMath && isInlineFastMathTranscendental (op))
+        return true;
+
+    return allowVectorMath && isTranscendental (op);
 }
 
 } // namespace

@@ -86,6 +86,9 @@ bool annotationBool (const YdspGraphDescription::Endpoint& endpoint, StringRef k
 
 double constDefaultAsDouble (const YdspConstValue& value)
 {
+    if (value.type == YdspValueType::boolType)
+        return value.asBool ? 1.0 : 0.0;
+
     return isFloatValueType (value.type) ? value.asDouble : static_cast<double> (value.asInt);
 }
 
@@ -148,11 +151,13 @@ YdspGraphNode makeGraphNode (const YdspGraphDescription& description, const Ydsp
     YdspGraphNode runtimeNode;
     runtimeNode.instanceName = node.instanceName;
     runtimeNode.processorName = processor.name;
+    runtimeNode.feedbackRegion = node.feedbackRegion;
 
     const auto* kernelInfo = description.findProcessKernel (processor.name);
 
     runtimeNode.kernel = kernels[static_cast<size_t> (kernelInfo->function)];
     runtimeNode.overwritesOutputs = kernelInfo->overwritesOutputs;
+    runtimeNode.readsOverwrittenInputs = kernelInfo->readsOverwrittenInputs;
     runtimeNode.numInputs = kernelInfo->numInputs;
     runtimeNode.numOutputs = kernelInfo->numOutputs;
     runtimeNode.numParams = kernelInfo->numParams;
@@ -163,18 +168,36 @@ YdspGraphNode makeGraphNode (const YdspGraphDescription& description, const Ydsp
     runtimeNode.rateMultiplier = node.rateMultiplier;
     runtimeNode.rateDivider = node.rateDivider;
 
-    if (YdspRateConverter::canConvert (node.rateMultiplier, node.rateDivider, kernelInfo->numInputs, kernelInfo->numOutputs))
-        runtimeNode.rateConverter = std::make_unique<YdspRateConverter> (node.rateMultiplier, node.rateDivider, kernelInfo->numInputs, kernelInfo->numOutputs);
+    if (! kernelInfo->transforms.empty())
+    {
+        std::unordered_map<int, std::shared_ptr<FFTProcessor<float>>> engines;
+        for (const auto& transform : kernelInfo->transforms)
+        {
+            auto& engine = engines[transform.size];
+            if (! engine)
+                engine = std::make_shared<FFTProcessor<float>> (transform.size);
+
+            runtimeNode.transforms.push_back ({ engine, transform.inputOffset, transform.outputOffset, transform.inverse });
+        }
+    }
+
+    if (YdspRateConverter::canConvert (node.rateMultiplier, node.rateDivider))
+    {
+        runtimeNode.rateConverters.reserve (static_cast<size_t> (node.voiceCount));
+        for (int v = 0; v < node.voiceCount; ++v)
+            runtimeNode.rateConverters.emplace_back (node.rateMultiplier, node.rateDivider, kernelInfo->numInputs, kernelInfo->numOutputs, kernelInfo->overwritesOutputs);
+    }
 
     runtimeNode.voiceCount = node.voiceCount;
     runtimeNode.isEventDriven = node.isEventDriven;
     runtimeNode.isMidiOnly = node.isMidiOnly;
 
-    if (runtimeNode.voiceCount >= 4 && runtimeNode.rateMultiplier == 1 && runtimeNode.rateDivider == 1
+    if (runtimeNode.feedbackRegion < 0 && runtimeNode.voiceCount >= 4 && runtimeNode.rateMultiplier == 1 && runtimeNode.rateDivider == 1
         && kernelInfo->batchFunction >= 0)
     {
         runtimeNode.batchKernel = kernels[static_cast<size_t> (kernelInfo->batchFunction)];
         runtimeNode.batchVoiceWidth = kernelInfo->batchVoiceWidth;
+        runtimeNode.batchAutomation = kernelInfo->batchAutomation;
         runtimeNode.batchFloat32Scalars = kernelInfo->batchFloat32Scalars;
         runtimeNode.batchInt32Scalars = kernelInfo->batchInt32Scalars;
     }
@@ -257,6 +280,8 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspAudioGraph::create (const YdspG
         return makeResultValueFail (built.getErrorMessage());
 
     graph->kernelOwner = std::move (kernelOwner);
+    if (graph->kernelOwner == nullptr)
+        graph->report.unknownCosts.add ("optimizerIR");
 
     return makeResultValueOk (std::move (graph));
 }
@@ -265,7 +290,7 @@ ResultValue<std::unique_ptr<YdspAudioGraph>> YdspAudioGraph::create (const YdspG
 
 Result YdspAudioGraph::build (const YdspGraphDescription& description, const std::vector<YdspCompiledKernel>& kernels)
 {
-    if (const auto validated = description.validate(); validated.failed())
+    if (const auto validated = description.validate (&persistentSlots); validated.failed())
         return validated;
 
     if (const auto checked = detail::checkKernels (description, kernels); checked.failed())
@@ -288,6 +313,7 @@ Result YdspAudioGraph::build (const YdspGraphDescription& description, const std
 
     parameterBank.finishBuilding();
     eventRouter.buildEventRouteBuckets();
+    report.describeGraph (description);
 
     return Result::ok();
 }
@@ -308,13 +334,8 @@ void YdspAudioGraph::buildNodes (const YdspGraphDescription& description, const 
             continue;
 
         for (auto& node : nodes)
-        {
             if (node.processorName == info.processorName)
-            {
                 node.initKernel = kernels[static_cast<size_t> (info.function)];
-                break;
-            }
-        }
     }
 }
 
@@ -388,7 +409,7 @@ void YdspAudioGraph::buildVoiceGroups (const YdspGraphDescription& description)
 
             const int dstGroup = edge.dstNode >= 0 ? description.nodes[static_cast<size_t> (edge.dstNode)].voiceGroupIndex : -1;
 
-            if (edge.dstNode < 0 || dstGroup != describedNode.voiceGroupIndex)
+            if (edge.dstNode < 0 || edge.fromVoiceMix || dstGroup != describedNode.voiceGroupIndex)
             {
                 boundary = true;
                 break;
@@ -409,11 +430,15 @@ void YdspAudioGraph::buildEventRoutes (const YdspGraphDescription& description)
     {
         Node::RoutedEventEdge routed;
         routed.compensationSamples = edge.compensationSamples;
+        routed.dstEventInputIndex = edge.dstEndpoint;
 
         if (edge.dstNode >= 0)
         {
             routed.dstNode = edge.dstNode;
-            routed.dstEventInputIndex = edge.dstEndpoint;
+        }
+        else
+        {
+            routesEventsToHost = true;
         }
 
         if (edge.srcNode >= 0)
@@ -492,7 +517,7 @@ void YdspAudioGraph::buildStreamConnections (const YdspGraphDescription& descrip
             const auto& srcNode = description.nodes[static_cast<size_t> (edge.srcNode)];
             const auto& dstNode = description.nodes[static_cast<size_t> (edge.dstNode)];
 
-            connection.readsVoiceScratch = (srcNode.voiceGroupIndex >= 0
+            connection.readsVoiceScratch = (! edge.fromVoiceMix && srcNode.voiceGroupIndex >= 0
                                             && srcNode.voiceGroupIndex == dstNode.voiceGroupIndex
                                             && srcNode.voiceCount > 1);
 
@@ -575,7 +600,6 @@ void YdspAudioGraph::buildParameters (const YdspGraphDescription& description)
         auto& node = nodes[n];
         node.paramOffset = parameterBank.getParameterBlockSize();
         node.paramByteOffsets.clear();
-        node.paramGlobalSlots.clear();
 
         const auto* processor = &description.processors[static_cast<size_t> (description.nodes[n].processor)];
 
@@ -595,14 +619,6 @@ void YdspAudioGraph::buildParameters (const YdspGraphDescription& description)
             const auto name = detail::publicEndpointName (publicNames, paramIndex, node, endpoint);
 
             node.paramByteOffsets.push_back (parameterBank.getParameterBlockSize() - node.paramOffset);
-
-            const auto slot = parameterBank.addParameter (endpoint.type);
-            parameterBank.setParameterDefault (slot, defaultValue);
-            node.paramGlobalSlots.push_back (slot);
-
-            // The node's own private slot maps straight to its local param
-            // (the audio-thread automation path writes into the node block).
-            paramSlotToNode.push_back ({ { static_cast<int> (n), paramIndex } });
 
             // Is this parameter connected from a graph parameter?
             bool connected = false;
@@ -628,11 +644,22 @@ void YdspAudioGraph::buildParameters (const YdspGraphDescription& description)
 
             // A connected node parameter is *aliased* by its graph parameter:
             // it shares the graph slot, so only the graph parameter appears in
-            // the host-UI enumeration (no separate phantom entry).
-            if (! connected)
+            // the host-UI enumeration (no separate phantom entry). A slot of its
+            // own would shift the ones after it away from that enumeration.
+            if (connected)
             {
+                parameterBank.addDrivenParameter (endpoint.type, defaultValue);
+            }
+            else
+            {
+                const auto slot = parameterBank.addParameter (endpoint.type);
+
                 parameterBank.addParameterInfo (detail::makeParameterInfo (endpoint, name, defaultValue));
                 parameterBank.setParameterName (name, slot);
+                parameterBank.setParameterDefault (slot, defaultValue);
+
+                // The audio-thread automation path writes into the node block.
+                paramSlotToNode.push_back ({ { static_cast<int> (n), paramIndex } });
             }
 
             ++paramIndex;
@@ -660,17 +687,32 @@ void YdspAudioGraph::buildMeters (const YdspGraphDescription& description)
             if (endpoint.kind != YdspEndpointKind::outputParameter)
                 continue;
 
+            if (node.voiceCount > 1 && (endpoint.type == YdspValueType::float32Type || endpoint.type == YdspValueType::float64Type))
+            {
+                const auto policy = detail::annotationString (endpoint, "aggregate", {});
+                if (policy == "peak" || policy == "sum")
+                    node.voiceMeters.push_back ({ parameterBank.getMeterBlockSize() - node.paramOutOffset, endpoint.type, policy == "peak" });
+            }
+
             const auto slot = parameterBank.addMeter (endpoint.type, detail::publicEndpointName (publicNames, meterIndex, node, endpoint));
 
-            // A meter routed to a graph-scope `output parameter` is seen by a
-            // host under that graph-level name, which replaces the qualified one.
+            // A meter routed to graph-scope `output parameter`s is seen by a host
+            // under those graph-level names, which replace the qualified one.
+            bool renamed = false;
+
             for (const auto& meterEdge : description.meterEdges)
             {
-                if (meterEdge.srcNode == static_cast<int> (n) && meterEdge.srcMeter == meterIndex)
-                {
-                    parameterBank.setMeterName (description.outputValueNames[static_cast<size_t> (meterEdge.dstMeter)], slot);
-                    break;
-                }
+                if (meterEdge.srcNode != static_cast<int> (n) || meterEdge.srcMeter != meterIndex)
+                    continue;
+
+                const auto& name = description.outputValueNames[static_cast<size_t> (meterEdge.dstMeter)];
+
+                if (renamed)
+                    parameterBank.addMeterAlias (name, slot);
+                else
+                    parameterBank.setMeterName (name, slot);
+
+                renamed = true;
             }
 
             ++meterIndex;

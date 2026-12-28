@@ -487,9 +487,6 @@ void ComboBox::mouseDown (const MouseEvent& event)
         if (! bailOutChecker.shouldBailOut())
             dismissingPopupFromMouseDown = false;
     }
-
-    if (! bailOutChecker.shouldBailOut())
-        repaint();
 }
 
 //==============================================================================
@@ -570,6 +567,7 @@ void ComboBox::showPopup()
 
         if (*wasOpened)
         {
+            repaint();
             notifyPropertyChanged (ComboBoxIds::open);
             if (self.get() == nullptr)
                 return;
@@ -597,6 +595,7 @@ void ComboBox::showPopup()
     if (self.get() != nullptr && isPopupShown())
     {
         *wasOpened = true;
+        repaint();
         notifyPropertyChanged (ComboBoxIds::open);
     }
 }

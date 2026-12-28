@@ -1,0 +1,56 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+// Prewarp in double precision. Leave room for float32 pole rounding at both ends.
+func prewarp (hz: float64): float64 {
+    let cycles = clamp (hz / float64 (sampleRate), float64 (0.0001), float64 (0.4999));
+    return tan (acos (float64 (-1)) * cycles);
+}
+
+// Normalized (b0, b1, a1). Pass false for low-pass, true for high-pass.
+func onePoleCoefficients<T> (hz: T, highPass: bool): (T, T, T) {
+    let k = prewarp (float64 (hz));
+    let norm = float64 (1) / (float64 (1) + k);
+    let b = highPass ? norm : k * norm;
+    return (T (b), T (highPass ? -b : b), T ((k - float64 (1)) * norm));
+}
+
+// Normalized (b0, b1, b2, a1, a2).
+func biquadCoefficients<T> (hz: T, q: T, highPass: bool): (T, T, T, T, T) {
+    let k = prewarp (float64 (hz));
+    let damping = k / clamp (float64 (q), float64 (0.05), float64 (100));
+    let norm = float64 (1) / (float64 (1) + damping + k * k);
+    let b = highPass ? norm : k * k * norm;
+    let a1 = float64 (2) * (k * k - float64 (1)) * norm;
+    let a2 = (float64 (1) - damping + k * k) * norm;
+    return (T (b), T (highPass ? -b - b : b + b), T (b), T (a1), T (a2));
+}
+
+// Transposed direct form II. Return the sample followed by the next delay values.
+func onePole<T> (x: T, z: T, b0: T, b1: T, a1: T): (T, T) {
+    let y = b0 * x + z;
+    return (y, b1 * x - a1 * y);
+}
+
+func biquad<T> (x: T, z1: T, z2: T, b0: T, b1: T, b2: T, a1: T, a2: T): (T, T, T) {
+    let y = b0 * x + z1;
+    return (y, b1 * x - a1 * y + z2, b2 * x - a2 * y);
+}

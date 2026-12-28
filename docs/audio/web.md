@@ -47,7 +47,7 @@ deviceManager.addAudioCallback (&player);
 | Output channels | Up to the destination's `maxChannelCount`, at most 32 |
 | Input channels | 2, from the microphone |
 | Latency | Reported as 0 |
-| CPU usage | Not measured, `getCpuUsage()` returns 0 |
+| CPU usage | `getCpuUsage()` reports the fraction of the audio time budget spent in callbacks, smoothed across blocks. It returns 0 if the worklet lacks `performance.now()`. |
 | Xruns | Estimated from the callback timing |
 
 Requesting any other sample rate or buffer size in an `AudioDeviceSetup`
@@ -71,6 +71,16 @@ over the canvas after startup, and its top-right `audio` and `midi` indicators
 show the browser's permission and runtime state. This activation is provided
 by the shell and the device backend, so apps don't need their own
 "enable audio" button.
+
+When callback timing is available, the audio indicator shows the smoothed
+percentage of the block's time budget used by the callbacks, not total system
+CPU usage. Otherwise it shows `Audio on`. Hover, focus or tap the indicator
+for the sample rate, block size and, when measured, peak callback load.
+Browsers with `AudioContext.playbackStats` also report playback underruns and
+average latency. These describe the whole audio context, not just YUP's callbacks.
+
+The footer shows the measured FPS. Turn off VSync to set a separate target
+without losing the live reading.
 
 ```{note}
 The shell reads `Module.yupAudioContext` (the current `AudioContext`, set

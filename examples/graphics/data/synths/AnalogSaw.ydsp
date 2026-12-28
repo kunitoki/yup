@@ -24,16 +24,16 @@ processor SawVoice {
     input parameter float sustain = 0.65 [[ name: "Sustain", min: 0.0, max: 1.0 ]];
     input parameter float release = 0.5 [[ name: "Release", min: 0.02, max: 4.0, unit: "s" ]];
 
-    input parameter float detune = 28.0 [[ name: "Detune", min: 0.0, max: 100.0, unit: "cents" ]];
+    input parameter float detune = 19.0 [[ name: "Detune", min: 0.0, max: 100.0, unit: "cents" ]];
     input parameter float unisonMix = 0.75 [[ name: "Unison Mix", min: 0.0, max: 1.0 ]];
 
     input parameter float cutoff = 632.46 [[ name: "Cutoff", min: 20.0, mid: 632.46, max: 20000.0 ]];
-    input parameter float resonance = 0.55 [[ name: "Resonance", min: 0.0, max: 0.97, smoothing: 0.02 ]];
+    input parameter float resonance = 0.32 [[ name: "Resonance", min: 0.0, max: 0.97, smoothing: 0.02 ]];
     input parameter float keyTrack = 0.5 [[ name: "Key Track", min: 0.0, max: 1.0 ]];
 
     input parameter float filterDecay = 0.3 [[ name: "Filter Decay", min: 0.005, max: 4.0, unit: "s" ]];
     input parameter float filterSustain = 0.2 [[ name: "Filter Sustain", min: 0.0, max: 1.0 ]];
-    input parameter float filterAmount = 8.0 [[ name: "Filter Amount", min: 0.0, max: 24.0 ]];
+    input parameter float filterAmount = 5.0 [[ name: "Filter Amount", min: 0.0, max: 24.0 ]];
 
     input event midi;
 
@@ -187,7 +187,7 @@ processor SawVoice {
 
         active = select (env < 0.000001, 0, 1);
 
-        out = v2 * env * 2.4;
+        out = v2 * env * 0.65;
     }
 }
 
@@ -196,7 +196,7 @@ graph AnalogSaw {
     output stream out;
 
     node voices = SawVoice[8] [[ mode: poly, stealing: oldest ]];
-    node distortion = fx.Distortion (drive = 0.0, tone = 1.0, mix = 0.45);
+    node distortion = fx.Distortion (drive = 1.0, tone = 0.45, mix = 0.35);
 
     node master = bus.MasterBus (threshold = -24.0, reverbMix = 0.18);
 

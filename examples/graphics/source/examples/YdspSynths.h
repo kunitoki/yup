@@ -27,8 +27,11 @@
 #include <yup_audio_gui/yup_audio_gui.h>
 #include <yup_dsp_jit/yup_dsp_jit.h>
 
+#include "YdspPanel.h"
+
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -166,7 +169,6 @@ public:
         , idleColour (idleColour)
     {
         setOpaque (false);
-        setClickingGrabFocus (false);
     }
 
     void paintButton (yup::Graphics& g) override
@@ -180,11 +182,13 @@ public:
         g.setFillColor (backgroundColour);
         g.fillRoundedRect (bounds, 8.0f);
 
-        if (isButtonOver() || isButtonDown())
+        const bool focused = hasKeyboardFocus();
+        if (focused || isButtonOver() || isButtonDown())
         {
-            g.setStrokeColor (isButtonDown() ? paletteGlowColor() : paletteEdgeColor());
-            g.setStrokeWidth (1.0f);
-            g.strokeRoundedRect (bounds, 8.0f);
+            const auto width = focused ? 2.0f : 1.0f;
+            g.setStrokeColor (focused || isButtonDown() ? paletteGlowColor() : paletteEdgeColor());
+            g.setStrokeWidth (width);
+            g.strokeRoundedRect (bounds.reduced (width * 0.5f), 8.0f);
         }
 
         auto iconColour = isEnabled()
@@ -208,11 +212,8 @@ private:
 //==============================================================================
 /** Plays the YDSP synth patches found in `data/synths/` with extension `.ydsp`.
 
-    Each patch is compiled lazily with yup::YdspCompiler. Its `input parameter`
-    endpoints drive the on-screen sliders, using the `[[ name, min, max ]]`
-    annotations (and the declared default / type) so a patch can describe its
-    own UI. The MIDI keyboard feeds note events into the JIT graph, which
-    voice-allocates them sample-accurately.
+    Each patch is compiled lazily and paired with a YUI panel. Edited graphs
+    without a matching panel use generated controls from their parameter metadata.
 */
 class YdspSynthDemo
     : public yup::Component
@@ -238,7 +239,6 @@ public:
         keyboardComponent.setMidiChannel (1);
         keyboardComponent.setVelocity (0.7f);
         addAndMakeVisible (keyboardComponent);
-        keyboardComponent.takeKeyboardFocus();
 
         pitchWheelComponent.setClickingGrabFocus (false);
         pitchWheelComponent.onValueChanged = [this] (double value)
@@ -257,7 +257,6 @@ public:
         auto font = yup::ApplicationTheme::getGlobalTheme()->getDefaultFont();
 
         performanceTabButton = std::make_unique<YdspIconButton> (YUP_ICON_KEYBOARD, paletteRaisedColor());
-        performanceTabButton->setClickingGrabFocus (false);
         performanceTabButton->onClick = [this]
         {
             setEditorTabActive (false);
@@ -265,7 +264,6 @@ public:
         addAndMakeVisible (*performanceTabButton);
 
         editorTabButton = std::make_unique<YdspIconButton> (YUP_ICON_PENCIL, paletteRaisedColor());
-        editorTabButton->setClickingGrabFocus (false);
         editorTabButton->onClick = [this]
         {
             setEditorTabActive (true);
@@ -273,7 +271,7 @@ public:
         addAndMakeVisible (*editorTabButton);
 
         brandLabel = std::make_unique<yup::Label> ("Brand");
-        brandLabel->setText ("YUP! DSPJIT");
+        brandLabel->setText ("YDSP");
         brandLabel->setColor (yup::Label::Style::textFillColorId, paletteInkColor());
         brandLabel->setJustification (yup::Justification::centerLeft);
         brandLabel->setClickingGrabFocus (false);
@@ -292,7 +290,6 @@ public:
         volumeSlider = std::make_unique<yup::Slider> (yup::Slider::LinearHorizontal, "Volume");
         volumeSlider->setRange ({ 0.0, 1.0 });
         volumeSlider->setValue (0.5);
-        volumeSlider->setClickingGrabFocus (false);
         volumeSlider->onValueChanged = [this] (double value)
         {
             masterVolume = static_cast<float> (value);
@@ -310,9 +307,6 @@ public:
         clearButton->onClick = [this]
         {
             keyboardState.allNotesOff (0);
-
-            if (keyboardComponent.isVisible())
-                keyboardComponent.takeKeyboardFocus();
         };
         addAndMakeVisible (*clearButton);
 
@@ -333,6 +327,7 @@ public:
 
         createEffectInputControls();
         createParamPageControls();
+        addChildComponent (panelViewport);
 
         addAndMakeVisible (oscilloscope);
 
@@ -343,9 +338,14 @@ public:
         compileButton = std::make_unique<yup::TextButton> ("Compile");
         compileButton->onClick = [this]
         {
-            compileEditorSource();
+            selectSynth (activeSynthIndex, true);
         };
         addChildComponent (*compileButton);
+
+        fastMathToggle.setButtonText ("Fast Math");
+        fastMathToggle.setToggleState (true, yup::dontSendNotification);
+        fastMathToggle.setClickingGrabFocus (false);
+        addChildComponent (fastMathToggle);
 
         diagnosticsEditor = std::make_unique<yup::TextEditor> ("diagnostics");
         diagnosticsEditor->setMultiLine (true);
@@ -353,6 +353,7 @@ public:
         diagnosticsEditor->setColor (yup::TextEditor::Style::textColorId, paletteDangerColor());
         diagnosticsEditor->setFont (yup::ApplicationTheme::getGlobalTheme()->getDefaultMonospaceFont());
         addChildComponent (*diagnosticsEditor);
+        updateTab();
 
         addLoadingStep ([this]
         {
@@ -419,51 +420,54 @@ public:
     void resized() override
     {
         auto bounds = getLocalBounds();
+        if (bounds.isEmpty())
+            return;
 
-        const auto tabBarHeight = proportionOfHeight (0.06f);
-        const auto topBarHeight = showingEditorTab ? 0.0f : proportionOfHeight (0.07f);
+        constexpr float rowHeight = 44.0f;
+        auto header = bounds.removeFromTop (rowHeight);
+        logoBounds = header.removeFromLeft (40.0f).withSizeKeepingCenter (30.0f, 30.0f);
+        clearButton->setBounds (header.removeFromRight (40.0f).reduced (3.0f, 5.0f));
+        editorTabButton->setBounds (header.removeFromRight (40.0f).reduced (3.0f, 5.0f));
+        performanceTabButton->setBounds (header.removeFromRight (40.0f).reduced (3.0f, 5.0f));
+        brandLabel->setBounds (header.removeFromLeft (measureBrandLabelWidth() + 12.0f));
 
-        railBounds = bounds.removeFromTop (tabBarHeight + topBarHeight);
-        auto rail = railBounds;
+        if (header.getWidth() < 248.0f)
+            header = bounds.removeFromTop (rowHeight);
 
-        auto tabBar = rail.removeFromTop (tabBarHeight);
+        const bool wrapMaster = header.getWidth() < 460.0f;
+        auto patchNav = header.removeFromLeft (wrapMaster ? header.getWidth() : std::clamp (header.getWidth() * 0.45f, 248.0f, 420.0f));
+        patchPrevButton->setBounds (patchNav.removeFromLeft (40.0f).reduced (3.0f, 5.0f));
+        patchNextButton->setBounds (patchNav.removeFromRight (40.0f).reduced (3.0f, 5.0f));
+        synthCombo->setBounds (patchNav.reduced (2.0f, 5.0f));
 
-        const auto logoSize = tabBar.getHeight() * 0.7f;
-        logoBounds = tabBar.removeFromLeft (logoSize + 8.0f).withSizeKeepingCenter (logoSize, logoSize);
+        if (wrapMaster)
+            header = bounds.removeFromTop (rowHeight);
 
-        brandLabel->setBounds (tabBar.removeFromLeft (measureBrandLabelWidth() + 12.0f));
-        tabBar.removeFromLeft (18.0f);
+        masterLabel->setBounds (header.removeFromLeft (60.0f).reduced (4.0f));
+        volumeSlider->setBounds (header.removeFromLeft (std::clamp (header.getWidth() * 0.5f, 96.0f, 220.0f)).reduced (4.0f));
+        oscilloscope.setBounds (header.reduced (6.0f));
 
-        const auto comboLeftEdge = tabBar.getX();
+        const bool midi = midiInputCombo->isVisible();
+        const bool audio = inputSourceCombo->isVisible();
+        if (midi || audio)
+        {
+            auto inputs = bounds.removeFromTop (rowHeight);
+            const bool wrapExpression = midi && inputs.getWidth() < (audio ? 740.0f : 540.0f);
+            if (audio)
+            {
+                const auto width = midi && wrapExpression ? inputs.getWidth() * 0.5f : std::min (inputs.getWidth(), 208.0f);
+                inputSourceCombo->setBounds (inputs.removeFromRight (width).reduced (5.0f));
+            }
 
-        const auto slotWidth = proportionOfWidth (0.13f);
-        const auto midiComboWidth = slotWidth * 2.0f;
-        const auto inputComboWidth = slotWidth * 1.5f;
-        const bool inputComboVisible = inputSourceCombo != nullptr && inputSourceCombo->isVisible();
+            if (midi)
+            {
+                midiInputCombo->setBounds (inputs.removeFromRight (wrapExpression ? inputs.getWidth() : 204.0f).reduced (5.0f));
+                layoutExpressionBar (wrapExpression ? bounds.removeFromTop (rowHeight) : inputs);
+            }
+        }
 
-        const auto expressionBarWidth = getWidth() - comboLeftEdge - midiComboWidth - (inputComboVisible ? inputComboWidth : 0.0f);
-        const auto headerIconSize = tabBar.getHeight();
-
-        clearButton->setBounds (tabBar.removeFromRight (headerIconSize).reduced (4.0f, 8.0f));
-        editorTabButton->setBounds (tabBar.removeFromRight (headerIconSize).reduced (4.0f, 8.0f));
-        performanceTabButton->setBounds (tabBar.removeFromRight (headerIconSize).reduced (4.0f, 8.0f));
-
-        oscilloscope.setBounds (tabBar.removeFromRight (midiComboWidth - 3 * headerIconSize).reduced (4.0f, 6.0f));
-
-        // Patch combo spans the Press + Slide columns, Master spans the Prog column.
-        const auto cellWidth = std::min (expressionBarWidth / 3.0f, tabBar.getWidth() / 3.0f);
-
-        auto patchNav = tabBar.removeFromLeft (cellWidth * 2.0f);
-        patchNav.removeFromRight (12.0f); // gap before the combo
-
-        const auto arrowWidth = std::min (patchNav.getHeight(), 32.0f);
-        patchPrevButton->setBounds (patchNav.removeFromLeft (arrowWidth).reduced (0.0f, patchNav.getHeight() * 0.2f));
-        patchNextButton->setBounds (patchNav.removeFromRight (arrowWidth).reduced (0.0f, patchNav.getHeight() * 0.2f));
-        synthCombo->setBounds (patchNav.reduced (4.0f, 6.0f));
-
-        auto masterArea = tabBar.removeFromLeft (cellWidth);
-        masterLabel->setBounds (masterArea.removeFromLeft (std::min (masterArea.getWidth() * 0.45f, 56.0f)).reduced (2.0f, 6.0f));
-        volumeSlider->setBounds (masterArea.reduced (2.0f, 6.0f));
+        railBounds = getLocalBounds().withHeight (bounds.getY());
+        keyboardRailBounds = {};
 
         if (showingEditorTab)
         {
@@ -471,25 +475,15 @@ public:
             return;
         }
 
-        auto topBar = rail;
-        topBar.removeFromLeft (comboLeftEdge - topBar.getX());
-
-        if (inputComboVisible)
-            inputSourceCombo->setBounds (topBar.removeFromRight (inputComboWidth).reduced (6));
-
-        midiInputCombo->setBounds (topBar.removeFromRight (midiComboWidth).reduced (6));
-
-        layoutExpressionBar (topBar);
-
-        auto keyboardHeight = proportionOfHeight (0.18f);
-        keyboardRailBounds = bounds.removeFromBottom (keyboardHeight);
-        auto keyboardRow = keyboardRailBounds.reduced (proportionOfWidth (0.015f), proportionOfHeight (0.015f));
-
-        const auto wheelWidth = proportionOfWidth (0.025f);
-        pitchWheelComponent.setBounds (keyboardRow.removeFromLeft (wheelWidth).reduced (2.0f, 0.0f));
-        modWheelComponent.setBounds (keyboardRow.removeFromLeft (wheelWidth).reduced (2.0f, 0.0f));
-
-        keyboardComponent.setBounds (keyboardRow.withTrimmedLeft (proportionOfWidth (0.01f))); // gap before the keyboard
+        if (midi)
+        {
+            keyboardRailBounds = bounds.removeFromBottom (proportionOfHeight (0.18f));
+            auto keyboardRow = keyboardRailBounds.reduced (proportionOfWidth (0.015f), proportionOfHeight (0.015f));
+            const auto wheelWidth = std::max (32.0f, proportionOfWidth (0.025f));
+            pitchWheelComponent.setBounds (keyboardRow.removeFromLeft (wheelWidth).reduced (2.0f, 0.0f));
+            modWheelComponent.setBounds (keyboardRow.removeFromLeft (wheelWidth).reduced (2.0f, 0.0f));
+            keyboardComponent.setBounds (keyboardRow.withTrimmedLeft (proportionOfWidth (0.01f)));
+        }
 
         if (! meters.empty())
         {
@@ -497,10 +491,15 @@ public:
             layoutMeters (bounds.removeFromBottom (proportionOfHeight (0.06f)).reduced (proportionOfWidth (0.04f), 0.0f));
         }
 
-        layoutParamArea (bounds);
-
-        if (keyboardComponent.isVisible())
-            keyboardComponent.takeKeyboardFocus();
+        if (panel != nullptr)
+        {
+            panelViewport.setBounds (bounds);
+            const auto width = bounds.getWidth() - (bounds.getHeight() < 420.0f ? 14.0f : 0.0f);
+            const auto height = bounds.getHeight() - (width < 640.0f ? 14.0f : 0.0f);
+            panel->getView().setSize (std::max (640.0f, width), std::max (420.0f, height));
+        }
+        else
+            layoutParamArea (bounds);
     }
 
     void paint (yup::Graphics& g) override
@@ -511,6 +510,9 @@ public:
         g.fillAll();
 
         paintRail (g, railBounds, true);
+        g.setFillColor (paletteGlowColor());
+        const auto tab = (showingEditorTab ? editorTabButton : performanceTabButton)->getBounds();
+        g.fillRoundedRect (tab.withHeight (2.0f).withY (tab.getBottom() + 1.0f), 1.0f);
 
         // The white logo on dark palettes, the black one on bright palettes
         const auto& logo = paletteSurfaceColor().getLuminance() > 0.5f ? logoBlackImage : logoImage;
@@ -520,7 +522,8 @@ public:
         if (! showingEditorTab)
         {
             paintRail (g, keyboardRailBounds, false);
-            paintParamCards (g);
+            if (panel == nullptr)
+                paintParamCards (g);
             paintMeters (g);
         }
     }
@@ -542,14 +545,34 @@ public:
 
     void mouseDown (const yup::MouseEvent&) override
     {
-        if (keyboardComponent.isVisible())
-            keyboardComponent.takeKeyboardFocus();
-        else
-            takeKeyboardFocus();
+        focusActiveTab();
+    }
+
+    bool handleNoteKey (const yup::KeyPress& key, bool isDown)
+    {
+        return keyboardComponent.isShowing() && keyboardComponent.handleNoteKey (key, isDown);
+    }
+
+    void releaseKeyPressNotes()
+    {
+        keyboardComponent.releaseKeyPressNotes();
     }
 
     void refreshDisplay (double)
     {
+#if YUP_EMSCRIPTEN
+        if (workletSetup != nullptr && ! workletSetup->reported && workletSetup->done.load()
+            && (workletSetup->result.failed() || renderFailed.load()))
+        {
+            workletSetup->reported = true;
+            showCompileError (workletSetup->result.failed() ? workletSetup->result.getErrorMessage()
+                                                            : "Wasm rendering failed. Recompile the patch to restart playback.");
+        }
+#endif
+
+        if (panel != nullptr && ! showingEditorTab)
+            panel->refresh();
+
         bool waveformChanged = false;
 
         {
@@ -598,7 +621,13 @@ public:
         midiCollector.ensureStorageAllocated (4096);
 
         if (auto graph = getCurrentGraph())
-            graph->prepare (deviceSampleRate, deviceBufferSize);
+        {
+            [[maybe_unused]] const auto result = graph->prepare (deviceSampleRate, deviceBufferSize);
+#if YUP_EMSCRIPTEN
+            const yup::AudioLockType::ScopedLockType sl (graphLock);
+            prepareWorklet (*device, graph, result);
+#endif
+        }
     }
 
     void audioDeviceStopped() override
@@ -615,25 +644,18 @@ public:
         (void) inputChannelData;
         (void) numInputChannels;
 
-        auto graph = getCurrentGraph();
+        auto graph = getCurrentGraph (true);
 
         const auto graphOutputs = graph != nullptr ? graph->getOutputStreamCount() : 0;
 
+        const auto silence = [&]
+        {
+            for (int channel = 0; channel < numOutputChannels; ++channel)
+                std::fill_n (outputChannelData[channel], numSamples, 0.0f);
+        };
+
         if (graph == nullptr || graphOutputs < 1 || graphOutputs > 2)
-        {
-            for (int sample = 0; sample < numSamples; ++sample)
-                for (int channel = 0; channel < numOutputChannels; ++channel)
-                    outputChannelData[channel][sample] = 0.0f;
-
-            return;
-        }
-
-        static thread_local const yup::YdspAudioGraph* wasmPrewarmedGraph = nullptr;
-        if (wasmPrewarmedGraph != graph.get())
-        {
-            graph->prewarmKernels();
-            wasmPrewarmedGraph = graph.get();
-        }
+            return silence();
 
         midiMessages.clear();
         midiCollector.removeNextBlockOfMessages (midiMessages, numSamples);
@@ -642,13 +664,7 @@ public:
             || renderBufferRight.size() < static_cast<size_t> (numSamples)
             || inputBufferL.size() < static_cast<size_t> (numSamples)
             || inputBufferR.size() < static_cast<size_t> (numSamples))
-        {
-            for (int sample = 0; sample < numSamples; ++sample)
-                for (int channel = 0; channel < numOutputChannels; ++channel)
-                    outputChannelData[channel][sample] = 0.0f;
-
-            return;
-        }
+            return silence();
 
         yup::YdspOutputBuffer outputBuffers[] = {
             yup::Span<float> (renderBuffer.data(), static_cast<size_t> (numSamples)),
@@ -682,13 +698,21 @@ public:
 
         const yup::MidiBuffer* processEventInputs[] { &midiMessages };
 
-        graph->process (yup::YdspProcessRequest {
+        const auto result = graph->process (yup::YdspProcessRequest {
             inputBuffersSpan,
             yup::Span<yup::YdspOutputBuffer> (outputBuffers, static_cast<size_t> (graphOutputs)),
             numSamples,
             yup::Span<const yup::MidiBuffer*> (processEventInputs, graph->getEventInputCount() > 0 ? 1 : 0),
             {}
         });
+
+        if (result != yup::YdspProcessResult::ok)
+        {
+#if YUP_EMSCRIPTEN
+            renderFailed = true;
+#endif
+            return silence();
+        }
 
         const yup::AudioLockType::ScopedLockType sl (renderMutex);
         const auto volume = masterVolume.load();
@@ -814,7 +838,6 @@ private:
             slider->setRange (minValue, maxValue, stepSize);
             slider->setValue (initialValue, yup::dontSendNotification);
             slider->setDefaultValue (initialValue);
-            slider->setClickingGrabFocus (false);
             addAndMakeVisible (*slider);
 
             return slider;
@@ -901,7 +924,29 @@ private:
         std::string name;
         std::string path;
         std::string source;
+        std::shared_ptr<yup::YdspAudioGraph> graph {};
+        bool fastMath = true;
+
+        yup::String displayName() const
+        {
+            std::string text;
+            for (size_t i = 0; i < name.size(); ++i)
+            {
+                if (i > 0 && std::isupper (static_cast<unsigned char> (name[i]))
+                    && (std::islower (static_cast<unsigned char> (name[i - 1]))
+                        || (i + 1 < name.size() && std::islower (static_cast<unsigned char> (name[i + 1])))))
+                    text += ' ';
+
+                text += name[i];
+            }
+            return yup::String (text);
+        }
     };
+
+    yup::String activeSynthStem() const
+    {
+        return activeSynthIndex >= 0 ? yup::String (synthSources[static_cast<size_t> (activeSynthIndex)].name) : yup::String();
+    }
 
     void loadSynthSources()
     {
@@ -927,78 +972,127 @@ private:
             return a.name < b.name;
         });
 
-        compiledSynths.resize (synthSources.size());
-
         synthCombo->clear();
 
         for (int i = 0; i < static_cast<int> (synthSources.size()); ++i)
-            synthCombo->addItem (yup::String (synthSources[static_cast<size_t> (i)].name), i + 1);
-
-        if (synthCombo->getNumItems() > 0)
-            synthCombo->setSelectedItemIndex (0, yup::dontSendNotification);
+            synthCombo->addItem (synthSources[static_cast<size_t> (i)].displayName(), i + 1);
     }
 
-    void selectSynth (int index)
+    void selectSynth (int index, bool fromEditor = false)
     {
         if (index < 0 || index >= static_cast<int> (synthSources.size()))
             return;
 
-        synthCombo->setSelectedItemIndex (index, yup::dontSendNotification);
-        updateSynthNavButtons();
+        auto& source = synthSources[static_cast<size_t> (index)];
+        yup::YdspCompileOptions options;
+        options.fastMath = fastMathToggle.getToggleState();
 
-        codeEditor.setText (yup::String (synthSources[static_cast<size_t> (index)].source));
-        hideCompileError();
-
-        std::shared_ptr<yup::YdspAudioGraph> graph;
-
-        auto& cached = compiledSynths[static_cast<size_t> (index)];
-
-        if (cached == nullptr)
+        auto graph = source.graph;
+        const auto text = fromEditor ? codeEditor.getText() : yup::String (source.source);
+        if (fromEditor || ! graph || source.fastMath != options.fastMath)
         {
-            YUP_DBG ("Compiling '" << synthSources[static_cast<size_t> (index)].name << "'...");
-
             yup::YdspCompiler compiler;
-
-            yup::YdspCompileOptions options;
-            options.fastMath = true;
-
-            auto result = compiler.compile (synthSources[static_cast<size_t> (index)].source,
-                                            options,
-                                            synthSources[static_cast<size_t> (index)].path);
+            auto result = compiler.compile (text, options, source.path);
             if (! result.wasOk())
             {
-                showCompileError (compiler.getDiagnostics().toString());
+                showCompileError (source.displayName() + ": " + compiler.getDiagnostics().toString());
                 return;
             }
 
-            cached = std::move (result).getValue();
+            graph = std::move (result).getValue();
+            if (graph->getInputStreamCount() > 2 || graph->getOutputStreamCount() < 1 || graph->getOutputStreamCount() > 2)
+            {
+                showCompileError (source.displayName() + ": the demo supports up to two inputs and one or two outputs.");
+                return;
+            }
         }
 
-        graph = cached;
-
+        auto prepared = yup::Result::ok();
         {
             const yup::AudioLockType::ScopedLockType audioLock (deviceManager.getAudioCallbackLock());
 
-            if (deviceBufferSize > 0)
-                graph->prepare (deviceSampleRate, deviceBufferSize);
+            if (deviceBufferSize > 0 && graph != getCurrentGraph())
+                prepared = graph->prepare (deviceSampleRate, deviceBufferSize);
 
-            const yup::AudioLockType::ScopedLockType sl (graphLock);
-            currentGraph = graph;
+            if (prepared.wasOk())
+            {
+                const yup::AudioLockType::ScopedLockType sl (graphLock);
+                if (fromEditor && currentGraph && source.graph == currentGraph)
+                    graph->transferPersistentStateFrom (*currentGraph);
+
+                currentGraph = graph;
+#if YUP_EMSCRIPTEN
+                if (auto* device = deviceManager.getCurrentAudioDevice())
+                    prepareWorklet (*device, graph);
+#endif
+            }
         }
 
-        YUP_DBG (synthSources[static_cast<size_t> (index)].name << " - " << graph->getParameterCount() << " parameter(s)");
+        if (prepared.failed())
+        {
+            showCompileError (source.displayName() + ": " + prepared.getErrorMessage());
+            return;
+        }
 
-        rebuildParamUI (*graph);
-        
-        if (keyboardComponent.isVisible())
-            keyboardComponent.takeKeyboardFocus();
+        // The callback lock above drained readers of the old graph. Release the
+        // cache reference here, outside both locks, on the message thread.
+#if YUP_EMSCRIPTEN
+        if (source.graph && source.graph != graph)
+        {
+            source.graph->releaseKernelsInCurrentRealm();
+            if (auto* device = deviceManager.getCurrentAudioDevice(); device != nullptr && device->isOpen())
+                if (! yup::postToAudioWorklet (*device, [old = source.graph] { old->releaseKernelsInCurrentRealm(); }))
+                    showCompileError ("Cannot schedule cleanup of the previous audio worklet kernels.");
+        }
+#endif
+        source.graph = graph;
+        source.fastMath = options.fastMath;
+        if (fromEditor)
+            source.source = text.toStdString();
+        else
+            codeEditor.setText (text);
+
+        activeSynthIndex = index;
+        synthCombo->setSelectedItemIndex (index, yup::dontSendNotification);
+        updateSynthNavButtons();
+        hasCompileError = false;
+        rebuildParamUI (graph);
+        updateTab();
     }
 
-    std::shared_ptr<yup::YdspAudioGraph> getCurrentGraph() const
+    std::shared_ptr<yup::YdspAudioGraph> getCurrentGraph ([[maybe_unused]] bool forPlayback = false) const
     {
         const yup::AudioLockType::ScopedLockType sl (graphLock);
+#if YUP_EMSCRIPTEN
+        if (forPlayback && (workletSetup == nullptr || ! workletSetup->done.load() || workletSetup->result.failed() || renderFailed.load()))
+            return {};
+#endif
         return currentGraph;
     }
+
+#if YUP_EMSCRIPTEN
+    struct WorkletSetup
+    {
+        yup::Result result = yup::Result::ok();
+        std::atomic<bool> done { false };
+        bool reported = false;
+    };
+
+    void prepareWorklet (yup::AudioIODevice& device, const std::shared_ptr<yup::YdspAudioGraph>& graph, yup::Result result = yup::Result::ok())
+    {
+        renderFailed = false;
+        workletSetup = std::make_shared<WorkletSetup>();
+        if (result.wasOk() && yup::postToAudioWorklet (device, [graph, setup = workletSetup]
+            {
+                setup->result = graph->prewarmKernels();
+                setup->done = true;
+            }))
+            return;
+
+        workletSetup->result = result.failed() ? result : yup::Result::fail ("Cannot schedule audio worklet preparation.");
+        workletSetup->done = true;
+    }
+#endif
 
     //==============================================================================
     // Performance / Editor tab switching
@@ -1009,28 +1103,35 @@ private:
             return;
 
         showingEditorTab = active;
-
-        updatePerformanceControlsVisible();
-        updateEditorControlsVisible();
-
-        resized();
-        repaint();
+        updateTab();
     }
 
-    void updatePerformanceControlsVisible()
+    void focusActiveTab()
+    {
+        if (showingEditorTab)
+            codeEditor.takeKeyboardFocus();
+        else if (keyboardComponent.isVisible())
+            keyboardComponent.takeKeyboardFocus();
+    }
+
+    void updateTab()
     {
         const bool visible = ! showingEditorTab;
+        const auto graph = getCurrentGraph();
+        const bool midi = visible && graph && graph->getEventInputCount() > 0;
 
-        keyboardComponent.setVisible (visible);
-        pitchWheelComponent.setVisible (visible);
-        modWheelComponent.setVisible (visible);
-        midiInputCombo->setVisible (visible); // row 2 only exists in the Performance tab
+        keyboardComponent.setVisible (midi);
+        pitchWheelComponent.setVisible (midi);
+        modWheelComponent.setVisible (midi);
+        midiInputCombo->setVisible (midi);
+        inputSourceCombo->setVisible (visible && graph && graph->getInputStreamCount() > 0);
+        panelViewport.setVisible (visible && panel != nullptr);
 
         for (auto* slider : expressionSliders)
-            slider->setVisible (visible);
+            slider->setVisible (midi);
 
         for (auto* label : expressionLabels)
-            label->setVisible (visible);
+            label->setVisible (midi);
 
         for (auto* slider : paramSliders)
             slider->setVisible (visible);
@@ -1041,66 +1142,17 @@ private:
         for (auto* valueLabel : paramValueLabels)
             valueLabel->setVisible (visible);
 
-        inputSourceCombo->setVisible (visible && currentGraphInputs > 0);
-
-        const bool showParamPaging = visible && paramPageCount > 1;
-        paramPrevButton->setVisible (showParamPaging);
-        paramNextButton->setVisible (showParamPaging);
-        paramPageLabel->setVisible (showParamPaging);
-
-        if (keyboardComponent.isVisible())
-            keyboardComponent.takeKeyboardFocus();
-    }
-
-    void updateEditorControlsVisible()
-    {
+        setParamPageControlsVisible (paramPageCount > 1);
         codeEditor.setVisible (showingEditorTab);
         compileButton->setVisible (showingEditorTab);
-
-        if (dumpAsmButton != nullptr)
-            dumpAsmButton->setVisible (showingEditorTab);
-
+        compileButton->setEnabled (activeSynthIndex >= 0);
+        fastMathToggle.setVisible (showingEditorTab);
+        dumpAsmButton->setVisible (showingEditorTab);
         diagnosticsEditor->setVisible (showingEditorTab && hasCompileError);
-    }
-
-    //==============================================================================
-    // Live compilation
-
-    void compileEditorSource()
-    {
-        const int index = synthCombo->getSelectedId() - 1;
-        if (index < 0 || index >= static_cast<int> (synthSources.size()))
-            return;
-
-        const auto source = codeEditor.getText();
-
-        yup::YdspCompiler compiler;
-        auto result = compiler.compile (source, synthSources[static_cast<size_t> (index)].path);
-
-        if (! result.wasOk())
-        {
-            showCompileError (compiler.getDiagnostics().toString());
-            return;
-        }
-
-        std::shared_ptr<yup::YdspAudioGraph> graph = std::move (result).getValue();
-
-        if (deviceBufferSize > 0)
-            graph->prepare (deviceSampleRate, deviceBufferSize);
-
-        retiredGraphs.push_back (compiledSynths[static_cast<size_t> (index)]);
-
-        {
-            const yup::AudioLockType::ScopedLockType sl (graphLock);
-            retiredGraphs.push_back (currentGraph);
-            currentGraph = graph;
-        }
-
-        compiledSynths[static_cast<size_t> (index)] = graph;
-        synthSources[static_cast<size_t> (index)].source = source.toStdString();
-
-        rebuildParamUI (*graph);
-        hideCompileError();
+        resized();
+        if (! hasFocusWithin() || (showingEditorTab && hasCompileError))
+            focusActiveTab();
+        repaint();
     }
 
     void showCompileError (const yup::String& diagnostics)
@@ -1109,31 +1161,40 @@ private:
         YUP_DBG ("Compile error:\n" << diagnostics);
 
         hasCompileError = true;
-
-        updateEditorControlsVisible();
-        resized();
-    }
-
-    void hideCompileError()
-    {
-        hasCompileError = false;
-        updateEditorControlsVisible();
-        resized();
+        synthCombo->setSelectedItemIndex (activeSynthIndex, yup::dontSendNotification);
+        showingEditorTab = true;
+        updateTab();
     }
 
     //==============================================================================
     // Parameter sliders
 
-    void rebuildParamUI (const yup::YdspAudioGraph& graph)
+    void rebuildParamUI (const std::shared_ptr<yup::YdspAudioGraph>& source)
     {
+        panelViewport.setViewedComponent (nullptr);
+        panel.reset();
         paramSliders.clear();
         paramLabels.clear();
         paramValueLabels.clear();
 
+        const auto& graph = *source;
         rebuildMeters (graph);
 
         paramPageIndex = 0;
-        currentGraphInputs = graph.getInputStreamCount();
+        paramPageCount = 1;
+        paramCardBounds.clear();
+
+        panel = std::make_unique<YdspPanel> (source);
+        const auto file = getAssetPath ("data/synths").getChildFile ("ui").getChildFile (activeSynthStem() + ".yui");
+        const auto loaded = panel->load (file);
+        if (loaded.wasOk())
+        {
+            panelViewport.setViewedComponent (&panel->getView());
+            return;
+        }
+
+        yup::Logger::writeToLog (activeSynthStem() + ": using generated controls: " + loaded.getErrorMessage());
+        panel.reset();
 
         auto font = yup::ApplicationTheme::getGlobalTheme()->getDefaultFont();
         auto monospaceFont = yup::ApplicationTheme::getGlobalTheme()->getDefaultMonospaceFont();
@@ -1152,9 +1213,8 @@ private:
 
             const auto sliderStep = info.isDiscrete() ? step : info.stepSize;
 
-            const auto valueString = info.isDiscrete()
-                                       ? info.labelForValue (info.defaultValue)
-                                       : yup::String (info.defaultValue, 3);
+            const auto current = graph.getParameter (info.name);
+            const auto valueString = info.isDiscrete() ? info.labelForValue (current) : yup::String (current, 3);
 
             auto slider = paramSliders.add (std::make_unique<yup::Slider> (yup::Slider::RotaryVerticalDrag));
             slider->setRange (info.minValue, info.maxValue, sliderStep);
@@ -1168,8 +1228,7 @@ private:
 
             slider->setDefaultValue (info.defaultValue);
             slider->setNumDecimalPlacesToDisplay (3);
-            slider->setValue (graph.getParameter (info.name), yup::dontSendNotification);
-            slider->setClickingGrabFocus (false);
+            slider->setValue (current, yup::dontSendNotification);
             slider->setColor (yup::Slider::Style::trackColorId, paletteEdgeColor());
             slider->setColor (yup::Slider::Style::thumbColorId, accentColor);
             slider->setColor (yup::Slider::Style::thumbOverColorId, paletteGlowSoftColor());
@@ -1202,11 +1261,6 @@ private:
                                      yup::dontSendNotification);
             };
         }
-
-        updatePerformanceControlsVisible();
-
-        resized();
-        repaint();
     }
 
     void paintParamCards (yup::Graphics& g)
@@ -1262,9 +1316,6 @@ private:
 
         if (paramPageCount > 1)
             layoutParamNav (navBounds);
-
-        if (keyboardComponent.isVisible())
-            keyboardComponent.takeKeyboardFocus();
     }
 
     int computeParamPageCapacity (const yup::Rectangle<float>& bounds) const
@@ -1403,7 +1454,6 @@ private:
     void createSynthNavButtons()
     {
         patchPrevButton = std::make_unique<YdspIconButton> (YUP_ICON_CHEVRON_LEFT, paletteRaisedColor());
-        patchPrevButton->setClickingGrabFocus (false);
         patchPrevButton->onClick = [this]
         {
             const int current = synthCombo->getSelectedId() - 1;
@@ -1413,7 +1463,6 @@ private:
         addAndMakeVisible (*patchPrevButton);
 
         patchNextButton = std::make_unique<YdspIconButton> (YUP_ICON_CHEVRON_RIGHT, paletteRaisedColor());
-        patchNextButton->setClickingGrabFocus (false);
         patchNextButton->onClick = [this]
         {
             const int current = synthCombo->getSelectedId() - 1;
@@ -1448,13 +1497,9 @@ private:
         inputSourceCombo->onSelectedItemChanged = [this]
         {
             setEffectInputSource (inputSourceCombo->getSelectedId());
-            if (keyboardComponent.isVisible())
-                keyboardComponent.takeKeyboardFocus();
         };
         inputSourceCombo->setSelectedItemIndex (1, yup::dontSendNotification); // Drum Loop
-        inputSourceCombo->setClickingGrabFocus (false);
-        inputSourceCombo->setVisible (false);
-        addAndMakeVisible (*inputSourceCombo);
+        addChildComponent (*inputSourceCombo);
     }
 
     void setEffectInputSource (int sourceId)
@@ -1476,30 +1521,22 @@ private:
     void createParamPageControls()
     {
         paramPrevButton = std::make_unique<YdspIconButton> (YUP_ICON_CHEVRON_LEFT);
-        paramPrevButton->setClickingGrabFocus (false);
         paramPrevButton->onClick = [this]
         {
             paramPageIndex = std::max (0, paramPageIndex - 1);
 
             resized();
             repaint();
-
-            if (keyboardComponent.isVisible())
-                keyboardComponent.takeKeyboardFocus();
         };
         addAndMakeVisible (*paramPrevButton);
 
         paramNextButton = std::make_unique<YdspIconButton> (YUP_ICON_CHEVRON_RIGHT);
-        paramNextButton->setClickingGrabFocus (false);
         paramNextButton->onClick = [this]
         {
             paramPageIndex = std::min (paramPageCount - 1, paramPageIndex + 1);
 
             resized();
             repaint();
-
-            if (keyboardComponent.isVisible())
-                keyboardComponent.takeKeyboardFocus();
         };
         addAndMakeVisible (*paramNextButton);
 
@@ -1681,11 +1718,11 @@ private:
 
     void layoutEditorTab (yup::Rectangle<float> bounds)
     {
-        auto compileRow = bounds.removeFromTop (proportionOfHeight (0.06f));
-        compileButton->setBounds (compileRow.removeFromLeft (proportionOfWidth (0.15f)).reduced (4));
-
-        if (dumpAsmButton != nullptr)
-            dumpAsmButton->setBounds (compileRow.removeFromLeft (proportionOfWidth (0.15f)).reduced (4));
+        auto compileRow = bounds.removeFromTop (44.0f);
+        const auto width = std::min (130.0f, compileRow.getWidth() / 3.0f);
+        compileButton->setBounds (compileRow.removeFromLeft (width).reduced (4));
+        fastMathToggle.setBounds (compileRow.removeFromLeft (width).reduced (4));
+        dumpAsmButton->setBounds (compileRow.removeFromLeft (width).reduced (4));
 
         if (hasCompileError)
             diagnosticsEditor->setBounds (bounds.removeFromBottom (proportionOfHeight (0.2f)).reduced (4));
@@ -1694,13 +1731,27 @@ private:
     }
 
     //==============================================================================
-    // Prints the asmjit assembly listing of every compiled kernel of the current patch to the console
+    // Prints the assembly listing of every compiled kernel of the current patch to the console. The patch is
+    // compiled again for this, as writing the listing would slow down every normal compilation.
 
     void dumpGeneratedAssembly()
     {
-        auto graph = getCurrentGraph();
-        if (graph == nullptr)
+        if (activeSynthIndex < 0)
             return;
+
+        const auto& source = synthSources[static_cast<size_t> (activeSynthIndex)];
+        yup::YdspCompileOptions options;
+        options.fastMath = source.fastMath;
+        options.emitAssemblyListing = true;
+
+        yup::YdspCompiler compiler;
+        const auto result = compiler.compile (yup::String (source.source), options, source.path);
+        const auto& diagnostics = compiler.getDiagnostics();
+        if (! result.wasOk())
+        {
+            showCompileError (source.displayName() + ": " + diagnostics.toString());
+            return;
+        }
 
         yup::String asmType =
 #if YUP_WASM
@@ -1709,10 +1760,7 @@ private:
             "asm";
 #endif
 
-        const int index = synthCombo->getSelectedId() - 1;
-        yup::Logger::outputDebugString ("--- YDSP generated " + asmType + ": " + yup::String (synthSources[static_cast<size_t> (index)].name) + " ---");
-
-        const auto& diagnostics = graph->getDiagnostics();
+        yup::Logger::outputDebugString ("--- YDSP generated " + asmType + ": " + activeSynthStem() + " ---");
 
         for (int i = 0; i < diagnostics.getCount(); ++i)
         {
@@ -1733,7 +1781,6 @@ private:
     std::unique_ptr<yup::ComboBox> inputSourceCombo;
     std::atomic<int> effectInputSource { 2 };
     bool deviceInputChannelsEnabled = false;
-    int currentGraphInputs = 0;
     bool drumLoopReady = false;
     double drumSampleRate = 44100.0;
     std::atomic<double> drumReadPos { 0.0 };
@@ -1747,13 +1794,14 @@ private:
     // The patch currently being processed
     mutable yup::AudioLockType graphLock;
     std::shared_ptr<yup::YdspAudioGraph> currentGraph;
+#if YUP_EMSCRIPTEN
+    std::shared_ptr<WorkletSetup> workletSetup;
+    std::atomic<bool> renderFailed { false };
+#endif
 
     // Lazily compiled patches, cached per combo index
-    std::vector<std::shared_ptr<yup::YdspAudioGraph>> compiledSynths;
     std::vector<SynthSource> synthSources;
-
-    // Graphs retired by a live recompile
-    std::vector<std::shared_ptr<yup::YdspAudioGraph>> retiredGraphs;
+    int activeSynthIndex = -1;
 
     // MIDI keyboard, hardware input and the on-screen expression controls, all
     // merged into one collector that the audio callback drains.
@@ -1797,6 +1845,8 @@ private:
     yup::OwnedArray<yup::Slider> expressionSliders;
     yup::OwnedArray<yup::Label> expressionLabels;
     std::vector<MeterDisplay> meters;
+    std::unique_ptr<YdspPanel> panel;
+    yup::Viewport panelViewport { "patchViewport" };
     yup::OwnedArray<yup::Slider> paramSliders;
     yup::OwnedArray<yup::Label> paramLabels;
     yup::OwnedArray<yup::Label> paramValueLabels;
@@ -1812,6 +1862,7 @@ private:
 
     // Editor tab
     std::unique_ptr<yup::TextButton> compileButton;
+    yup::ToggleButton fastMathToggle { "FastMath" };
     std::unique_ptr<yup::TextEditor> diagnosticsEditor;
     bool showingEditorTab = false;
     bool hasCompileError = false;

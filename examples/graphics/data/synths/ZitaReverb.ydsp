@@ -17,62 +17,62 @@ processor ZitaReverbEffect {
     output stream outR;
     input parameter float predelay = 40.0 [[ name: "Pre Delay", min: 20.0, max: 100.0, unit: "ms" ]];
     input parameter float crossover = 200.0 [[ name: "Crossover", min: 50.0, max: 1000.0, unit: "Hz" ]];
-    input parameter float rtLow = 3.0 [[ name: "Low RT60", min: 1.0, max: 8.0, unit: "s" ]];
+    input parameter float rtLow = 2.4 [[ name: "Low RT60", min: 1.0, max: 8.0, unit: "s" ]];
     input parameter float rtMid = 2.0 [[ name: "Mid RT60", min: 1.0, max: 8.0, unit: "s" ]];
     input parameter float damping = 6.0 [[ name: "HF Damping", min: 1.5, max: 24.0, unit: "kHz" ]];
     input parameter float eq1Freq = 400.0 [[ name: "EQ1 Freq", min: 40.0, max: 2500.0, unit: "Hz" ]];
     input parameter float eq1Gain = 0.0 [[ name: "EQ1 Gain", min: -15.0, max: 15.0, unit: "dB" ]];
     input parameter float eq2Freq = 4000.0 [[ name: "EQ2 Freq", min: 160.0, max: 10000.0, unit: "Hz" ]];
     input parameter float eq2Gain = 0.0 [[ name: "EQ2 Gain", min: -15.0, max: 15.0, unit: "dB" ]];
-    input parameter float mix = 50.0 [[ name: "Mix", min: 0.0, max: 100.0, unit: "%" ]];
+    input parameter float mix = 32.0 [[ name: "Mix", min: 0.0, max: 100.0, unit: "%" ]];
     state float predelayL[19200];
     state float predelayR[19200];
     state int predelayPos;
     state int pos;
-    state float ap0[16384];
-    state float delay0[16384];
+    state float ap0[65536];
+    state float delay0[65536];
     state int apOffset0;
     state int delayOffset0;
     state float lo0;
     state float hi0;
-    state float ap1[16384];
-    state float delay1[16384];
+    state float ap1[65536];
+    state float delay1[65536];
     state int apOffset1;
     state int delayOffset1;
     state float lo1;
     state float hi1;
-    state float ap2[16384];
-    state float delay2[16384];
+    state float ap2[65536];
+    state float delay2[65536];
     state int apOffset2;
     state int delayOffset2;
     state float lo2;
     state float hi2;
-    state float ap3[16384];
-    state float delay3[16384];
+    state float ap3[65536];
+    state float delay3[65536];
     state int apOffset3;
     state int delayOffset3;
     state float lo3;
     state float hi3;
-    state float ap4[16384];
-    state float delay4[16384];
+    state float ap4[65536];
+    state float delay4[65536];
     state int apOffset4;
     state int delayOffset4;
     state float lo4;
     state float hi4;
-    state float ap5[16384];
-    state float delay5[16384];
+    state float ap5[65536];
+    state float delay5[65536];
     state int apOffset5;
     state int delayOffset5;
     state float lo5;
     state float hi5;
-    state float ap6[16384];
-    state float delay6[16384];
+    state float ap6[65536];
+    state float delay6[65536];
     state int apOffset6;
     state int delayOffset6;
     state float lo6;
     state float hi6;
-    state float ap7[16384];
-    state float delay7[16384];
+    state float ap7[65536];
+    state float delay7[65536];
     state int apOffset7;
     state int delayOffset7;
     state float lo7;
@@ -123,42 +123,42 @@ processor ZitaReverbEffect {
 
         let apRead0 = ap0[pos];
         let apInput0 = (delay0[pos] + inputL) - (0.6) * apRead0;
-        ap0[(pos + apOffset0) & 16383] = apInput0;
+        ap0[(pos + apOffset0) & 65535] = apInput0;
         float y0 = apRead0 + (0.6) * apInput0;
 
         let apRead1 = ap1[pos];
         let apInput1 = (delay1[pos] + inputL) - (-0.6) * apRead1;
-        ap1[(pos + apOffset1) & 16383] = apInput1;
+        ap1[(pos + apOffset1) & 65535] = apInput1;
         float y1 = apRead1 + (-0.6) * apInput1;
 
         let apRead2 = ap2[pos];
         let apInput2 = (delay2[pos] - inputL) - (0.6) * apRead2;
-        ap2[(pos + apOffset2) & 16383] = apInput2;
+        ap2[(pos + apOffset2) & 65535] = apInput2;
         float y2 = apRead2 + (0.6) * apInput2;
 
         let apRead3 = ap3[pos];
         let apInput3 = (delay3[pos] - inputL) - (-0.6) * apRead3;
-        ap3[(pos + apOffset3) & 16383] = apInput3;
+        ap3[(pos + apOffset3) & 65535] = apInput3;
         float y3 = apRead3 + (-0.6) * apInput3;
 
         let apRead4 = ap4[pos];
         let apInput4 = (delay4[pos] + inputR) - (0.6) * apRead4;
-        ap4[(pos + apOffset4) & 16383] = apInput4;
+        ap4[(pos + apOffset4) & 65535] = apInput4;
         float y4 = apRead4 + (0.6) * apInput4;
 
         let apRead5 = ap5[pos];
         let apInput5 = (delay5[pos] + inputR) - (-0.6) * apRead5;
-        ap5[(pos + apOffset5) & 16383] = apInput5;
+        ap5[(pos + apOffset5) & 65535] = apInput5;
         float y5 = apRead5 + (-0.6) * apInput5;
 
         let apRead6 = ap6[pos];
         let apInput6 = (delay6[pos] - inputR) - (0.6) * apRead6;
-        ap6[(pos + apOffset6) & 16383] = apInput6;
+        ap6[(pos + apOffset6) & 65535] = apInput6;
         float y6 = apRead6 + (0.6) * apInput6;
 
         let apRead7 = ap7[pos];
         let apInput7 = (delay7[pos] - inputR) - (-0.6) * apRead7;
-        ap7[(pos + apOffset7) & 16383] = apInput7;
+        ap7[(pos + apOffset7) & 65535] = apInput7;
         float y7 = apRead7 + (-0.6) * apInput7;
         let diff0_0 = y0 - y1;
         y0 = y0 + y1;
@@ -213,7 +213,7 @@ processor ZitaReverbEffect {
         lo0 = lo0 + (wlo * (filterIn0 - lo0) + 1e-10);
         let filterMid0 = filterIn0 + glo0 * lo0;
         hi0 = hi0 + whi0 * (filterMid0 - hi0);
-        delay0[(pos + delayOffset0) & 16383] = gmf0 * hi0;
+        delay0[(pos + delayOffset0) & 65535] = gmf0 * hi0;
 
         let gmf1 = pow (0.001, 0.210389 / rtMid);
         let glo1 = pow (0.001, 0.210389 / rtLow) / gmf1 - 1.0;
@@ -224,7 +224,7 @@ processor ZitaReverbEffect {
         lo1 = lo1 + (wlo * (filterIn1 - lo1) + 1e-10);
         let filterMid1 = filterIn1 + glo1 * lo1;
         hi1 = hi1 + whi1 * (filterMid1 - hi1);
-        delay1[(pos + delayOffset1) & 16383] = gmf1 * hi1;
+        delay1[(pos + delayOffset1) & 65535] = gmf1 * hi1;
 
         let gmf2 = pow (0.001, 0.127837 / rtMid);
         let glo2 = pow (0.001, 0.127837 / rtLow) / gmf2 - 1.0;
@@ -235,7 +235,7 @@ processor ZitaReverbEffect {
         lo2 = lo2 + (wlo * (filterIn2 - lo2) + 1e-10);
         let filterMid2 = filterIn2 + glo2 * lo2;
         hi2 = hi2 + whi2 * (filterMid2 - hi2);
-        delay2[(pos + delayOffset2) & 16383] = gmf2 * hi2;
+        delay2[(pos + delayOffset2) & 65535] = gmf2 * hi2;
 
         let gmf3 = pow (0.001, 0.256891 / rtMid);
         let glo3 = pow (0.001, 0.256891 / rtLow) / gmf3 - 1.0;
@@ -246,7 +246,7 @@ processor ZitaReverbEffect {
         lo3 = lo3 + (wlo * (filterIn3 - lo3) + 1e-10);
         let filterMid3 = filterIn3 + glo3 * lo3;
         hi3 = hi3 + whi3 * (filterMid3 - hi3);
-        delay3[(pos + delayOffset3) & 16383] = gmf3 * hi3;
+        delay3[(pos + delayOffset3) & 65535] = gmf3 * hi3;
 
         let gmf4 = pow (0.001, 0.174713 / rtMid);
         let glo4 = pow (0.001, 0.174713 / rtLow) / gmf4 - 1.0;
@@ -257,7 +257,7 @@ processor ZitaReverbEffect {
         lo4 = lo4 + (wlo * (filterIn4 - lo4) + 1e-10);
         let filterMid4 = filterIn4 + glo4 * lo4;
         hi4 = hi4 + whi4 * (filterMid4 - hi4);
-        delay4[(pos + delayOffset4) & 16383] = gmf4 * hi4;
+        delay4[(pos + delayOffset4) & 65535] = gmf4 * hi4;
 
         let gmf5 = pow (0.001, 0.192303 / rtMid);
         let glo5 = pow (0.001, 0.192303 / rtLow) / gmf5 - 1.0;
@@ -268,7 +268,7 @@ processor ZitaReverbEffect {
         lo5 = lo5 + (wlo * (filterIn5 - lo5) + 1e-10);
         let filterMid5 = filterIn5 + glo5 * lo5;
         hi5 = hi5 + whi5 * (filterMid5 - hi5);
-        delay5[(pos + delayOffset5) & 16383] = gmf5 * hi5;
+        delay5[(pos + delayOffset5) & 65535] = gmf5 * hi5;
 
         let gmf6 = pow (0.001, 0.125000 / rtMid);
         let glo6 = pow (0.001, 0.125000 / rtLow) / gmf6 - 1.0;
@@ -279,7 +279,7 @@ processor ZitaReverbEffect {
         lo6 = lo6 + (wlo * (filterIn6 - lo6) + 1e-10);
         let filterMid6 = filterIn6 + glo6 * lo6;
         hi6 = hi6 + whi6 * (filterMid6 - hi6);
-        delay6[(pos + delayOffset6) & 16383] = gmf6 * hi6;
+        delay6[(pos + delayOffset6) & 65535] = gmf6 * hi6;
 
         let gmf7 = pow (0.001, 0.219991 / rtMid);
         let glo7 = pow (0.001, 0.219991 / rtLow) / gmf7 - 1.0;
@@ -290,9 +290,9 @@ processor ZitaReverbEffect {
         lo7 = lo7 + (wlo * (filterIn7 - lo7) + 1e-10);
         let filterMid7 = filterIn7 + glo7 * lo7;
         hi7 = hi7 + whi7 * (filterMid7 - hi7);
-        delay7[(pos + delayOffset7) & 16383] = gmf7 * hi7;
+        delay7[(pos + delayOffset7) & 65535] = gmf7 * hi7;
 
-        pos = (pos + 1) & 16383;
+        pos = (pos + 1) & 65535;
 
         let eq1g = pow (10.0, 0.05 * eq1Gain);
         let eq1f = eq1Freq * (pi / sampleRate);

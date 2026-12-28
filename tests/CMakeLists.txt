@@ -291,6 +291,42 @@ inline const YdspGeneratedPatch ydspGeneratedPatches[] = {
     yup_add_ydsp_patch (ydsp_test_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspTestPatch.ydsp")
     list (APPEND target_modules ydsp_test_patch)
 
+    yup_add_ydsp_patch (ydsp_power_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspPowerPatch.ydsp")
+    list (APPEND target_modules ydsp_power_patch)
+
+    yup_add_ydsp_patch (ydsp_delay_bank PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspDelayBank.ydsp")
+    yup_add_ydsp_patch (ydsp_delay_bank_strict PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspDelayBank.ydsp"
+        CLASS_NAME YdspDelayBankStrict OPTIONS --no-fast-math)
+    list (APPEND target_modules ydsp_delay_bank ydsp_delay_bank_strict)
+
+    yup_add_ydsp_patch (ydsp_sampler_patch PATCH "${ydsp_patches_dir}/samples/StereoSampler.ydsp" CLASS_NAME YdspSamplerPatch)
+    list (APPEND target_modules ydsp_sampler_patch)
+
+    yup_add_ydsp_patch (ydsp_convolution_patch PATCH "${ydsp_patches_dir}/samples/StereoConvolution.ydsp" CLASS_NAME YdspConvolutionPatch)
+    list (APPEND target_modules ydsp_convolution_patch)
+
+    yup_add_ydsp_patch (ydsp_fft_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/../modules/yup_dsp_jit/stdlib/math/FFT.ydsp" CLASS_NAME YdspFftPatch)
+    yup_add_ydsp_patch (ydsp_inverse_fft_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspInverseFftPatch.ydsp")
+    yup_add_ydsp_patch (ydsp_neural_patch PATCH "${ydsp_patches_dir}/samples/Neural.ydsp" CLASS_NAME YdspNeuralPatch)
+    list (APPEND target_modules ydsp_fft_patch ydsp_inverse_fft_patch ydsp_neural_patch)
+
+    yup_add_ydsp_patch (ydsp_transport_patch PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspTransportPatch.ydsp")
+    list (APPEND target_modules ydsp_transport_patch)
+
+    yup_add_ydsp_patch (ydsp_voice_steps PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspVoiceSteps.ydsp")
+    yup_add_ydsp_patch (ydsp_rate_feedback PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspRateFeedback.ydsp")
+    list (APPEND target_modules ydsp_voice_steps ydsp_rate_feedback)
+
+    if (CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64" OR
+        (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$"
+         AND NOT CMAKE_GENERATOR_PLATFORM MATCHES "^(ARM|Win32)"))
+        yup_add_ydsp_patch (ydsp_avx2_voices PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspVoiceSteps.ydsp"
+            CLASS_NAME YdspAvx2Voices C11_TARGET avx2)
+        yup_add_ydsp_patch (ydsp_avx2_gain PATCH "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch/YdspTestPatch.ydsp"
+            CLASS_NAME YdspAvx2Gain C11_TARGET avx2 OPTIONS --no-fast-math)
+        list (APPEND target_modules ydsp_avx2_voices ydsp_avx2_gain)
+    endif()
+
     add_library (ydsp_generated_patches INTERFACE)
     target_include_directories (ydsp_generated_patches INTERFACE "${ydsp_generated_dir}")
     list (APPEND target_modules ydsp_generated_patches)
@@ -371,6 +407,11 @@ foreach (module ${target_test_modules})
         endif()
     endforeach()
 
+    set (module_resources ${target_bundle_resources})
+    if (YUP_PLATFORM_EMSCRIPTEN AND module STREQUAL "yup_dsp_jit")
+        list (APPEND module_resources "${CMAKE_CURRENT_LIST_DIR}/yup_dsp_jit/patch@data/ydsp")
+    endif()
+
     yup_standalone_app (
         TARGET_NAME ${module_target_name}
         TARGET_VERSION ${target_version}
@@ -381,7 +422,7 @@ foreach (module ${target_test_modules})
         STACK_SIZE 1048576         # 1MB:  per-thread stack for concurrent stress tests
         EMSCRIPTEN_DEBUG_INFO ${YUP_TEST_WASM_DEBUG_INFO}
         BUNDLE_RESOURCES
-            ${target_bundle_resources}
+            ${module_resources}
         MODULES
             ${runtime_target_name})
 

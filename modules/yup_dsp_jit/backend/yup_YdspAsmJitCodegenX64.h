@@ -90,11 +90,14 @@ protected:
     bool gathersWholeVectors() const noexcept override { return activeVectorWidth == 8; }
     void emitGatherFloat (const YdspFp& dst, const std::vector<YdspFp>& scalars) override;
     void emitExtractFloat (const YdspFp& dst, const YdspFp& srcVec, int lane) override;
+    void emitSlideFloat (const YdspFp& dst, const YdspFp& before, const YdspFp& src) override;
+    void emitDeinterleaveFloat (const YdspFp& dst, const YdspFp& low, const YdspFp& high, bool odd) override;
+    void emitInterleaveFloat (const YdspFp& dst, const YdspFp& even, const YdspFp& odd, bool high) override;
     void emitBitcastFloatToInt (const YdspGp& dst, const YdspFp& src) override;
     void emitBitcastIntToFloat (const YdspFp& dst, const YdspGp& src) override;
     void emitAddPointerImm (const YdspGp& dst, const YdspGp& src, int32_t imm) override;
 
-    void roundFloat (const YdspFp& reg, int mode) override;
+    void roundFloat (const YdspFp& reg, int mode);
     void intBinary (YdspIrOp op, const YdspGp& dst, const YdspGp& srcA, const YdspGp& srcB) override;
     void emitSaturatingIntBinary (YdspIrOp op, const YdspGp& dst, const YdspGp& srcA, const YdspGp& srcB) override;
     void intUnaryNeg (const YdspGp& dst, const YdspGp& src) override;
@@ -108,6 +111,7 @@ protected:
     void emitSelectFloat (const YdspGp& cond, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse) override;
     void emitSelectInt (const YdspGp& cond, const YdspGp& dst, const YdspGp& whenTrue, const YdspGp& whenFalse) override;
     void emitFloatCompareToFlags (const YdspFp& a, const YdspFp& b) override;
+    YdspCond emitFloatPredicate (YdspCond cond, const YdspFp& a, const YdspFp& b) override;
     void emitIntCompareToFlags (const YdspGp& a, const YdspGp& b) override;
     void emitSelectFloatOnFlags (YdspCond cond, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse) override;
     bool emitSelectFloatOnFloatCompare (YdspIrOp compare, const YdspFp& a, const YdspFp& b, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse) override;

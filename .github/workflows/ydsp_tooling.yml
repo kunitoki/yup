@@ -1,0 +1,67 @@
+# Tests the command line and the language server of the YDSP tool of cmake/tools/ydsp_compiler, which the platform
+# builds of ci.yml only build to generate the patches of the unit tests.
+#
+# ci.yml calls it when the tool or the YDSP module changes, the "paths" of "ydsp_tooling" in
+# .github/smart_ci_config.json. It runs on every host platform: macOS compiles for AArch64, Linux and Windows for
+# x86-64.
+
+name: YDSP Tooling
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    name: Command line tool (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            tool: build/yup_dsp_compiler
+          - os: ubuntu-24.04
+            tool: build/yup_dsp_compiler
+          - os: windows-latest
+            tool: build/Release/yup_dsp_compiler.exe
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+      CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
+    defaults:
+      run:
+        working-directory: cmake/tools/ydsp_compiler
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libcurl4-openssl-dev
+
+      # The Visual Studio generators ignore the compiler launchers
+      - uses: ./.github/actions/ccache
+        if: runner.os != 'Windows'
+        with:
+          key: ydsp-tool-${{ matrix.os }}
+          max-size: 50M
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Build the tool
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=
+          cmake --build build --config Release -j4
+
+      - name: Test the tool
+        run: python tests/test_cli.py ${{ matrix.tool }}
+        env:
+          # The default of the Windows runners is a short 8.3 path, the tests expect the long one
+          TMPDIR: ${{ runner.temp }}

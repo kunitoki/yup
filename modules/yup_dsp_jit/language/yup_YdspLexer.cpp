@@ -515,11 +515,6 @@ YdspToken YdspLexer::lexSymbol()
             }
             return { YdspTokenType::lBracket, "[", { startLine, startColumn } };
         case ']':
-            if (n == ']')
-            {
-                advance();
-                return { YdspTokenType::rAnnotation, "]]", { startLine, startColumn } };
-            }
             return { YdspTokenType::rBracket, "]", { startLine, startColumn } };
         case '&':
             if (n == '&')

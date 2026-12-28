@@ -12,7 +12,7 @@ declare description "Three-oscillator mono subtractive synth with glide and filt
 processor SubtractVoice {
     output stream out;
 
-    input parameter float masterGain = 1.0 [[ name: "Master Gain", min: 0.0, max: 1.0, step: 0.01 ]];
+    input parameter float masterGain = 0.78 [[ name: "Master Gain", min: 0.0, max: 1.0, step: 0.01 ]];
     input parameter float masterOctave = 0.0 [[ name: "Master Octave", min: -3.0, max: 3.0, step: 1.0 ]];
     input parameter float masterGlide = 0.08 [[ name: "Master Glide", min: 0.001, max: 3.0, unit: "s" ]];
 
@@ -23,7 +23,7 @@ processor SubtractVoice {
 
     input parameter float vco2Semitones = 0.0 [[ name: "VCO2 Semitones", min: -24.0, max: 24.0, step: 1.0 ]];
     input parameter float vco2Detune = -7.0 [[ name: "VCO2 Detune", min: -50.0, max: 50.0, unit: "cents", step: 1.0 ]];
-    input parameter float vco2Level = 1.0 [[ name: "VCO2 Level", min: 0.0, max: 1.0, step: 0.001 ]];
+    input parameter float vco2Level = 0.8 [[ name: "VCO2 Level", min: 0.0, max: 1.0, step: 0.001 ]];
     input parameter float vco2Shape = 3.0 [[ name: "VCO2 Shape", min: 0.0, max: 4.0, values: { "Sine", "Triangle", "Square", "Ramp Up", "Ramp Down" } ]];
 
     input parameter float vco3Semitones = -12.0 [[ name: "VCO3 Semitones", min: -24.0, max: 24.0, step: 1.0 ]];
@@ -31,7 +31,7 @@ processor SubtractVoice {
     input parameter float vco3Level = 0.5 [[ name: "VCO3 Level", min: 0.0, max: 1.0, step: 0.001 ]];
     input parameter float vco3Shape = 3.0 [[ name: "VCO3 Shape", min: 0.0, max: 4.0, values: { "Sine", "Triangle", "Square", "Ramp Up", "Ramp Down" } ]];
 
-    input parameter float filterCutoff = 1500.0 [[ name: "Filter Cutoff", min: 60.0, max: 20000.0, unit: "Hz", smoothing: 0.02 ]];
+    input parameter float filterCutoff = 850.0 [[ name: "Filter Cutoff", min: 60.0, max: 20000.0, unit: "Hz", smoothing: 0.02 ]];
     input parameter float filterResonance = 0.35 [[ name: "Filter Resonance", min: 0.0, max: 0.9, smoothing: 0.02 ]];
     input parameter float filterEgInt = 45.0 [[ name: "Filter EG Amount", min: -100.0, max: 100.0, step: 1.0 ]];
 
@@ -41,7 +41,7 @@ processor SubtractVoice {
     input parameter float ampRelease = 0.3 [[ name: "Amp Release", min: 0.005, max: 10.0, unit: "s" ]];
 
     input parameter float filterAttack = 0.005 [[ name: "Filter Attack", min: 0.001, max: 10.0, unit: "s" ]];
-    input parameter float filterDecay = 0.4 [[ name: "Filter Decay", min: 0.001, max: 10.0, unit: "s" ]];
+    input parameter float filterDecay = 1.2 [[ name: "Filter Decay", min: 0.001, max: 10.0, unit: "s" ]];
     input parameter float filterSustain = 0.35 [[ name: "Filter Sustain", min: 0.0, max: 1.0 ]];
     input parameter float filterRelease = 0.25 [[ name: "Filter Release", min: 0.005, max: 10.0, unit: "s" ]];
 
@@ -89,22 +89,11 @@ processor SubtractVoice {
     }
 
     func oscValue (phase: float, dt: float, shape: float) : float {
-        // Early returns per branch: a local assigned inside if/else-if branches
-        // of an inlined func currently loses the branch value (only the
-        // initializer survives), so no merged local is used here.
         if (shape < 0.5) { return sin (phase * 2.0 * pi); }
         if (shape < 1.5) { return 1.0 - 4.0 * abs (phase - 0.5); }
         if (shape < 2.5) { return squareShape (phase, dt); }
         if (shape < 3.5) { return rampUpShape (phase, dt); }
         return rampDownShape (phase, dt);
-    }
-
-    func sineShape (phase: float) : float {
-        return sin (phase * 2.0 * pi);
-    }
-
-    func triangleShape (phase: float) : float {
-        return ;
     }
 
     func squareShape (phase: float, dt: float) : float {
@@ -116,15 +105,11 @@ processor SubtractVoice {
     }
 
     func rampUpShape (phase: float, dt: float) : float {
-        float rising = phase < 1.0 - dt ? phase + dt : phase - 1.0 + dt;
-        float x = 2.0 * (phase - polyBlep (phase, dt)) + polyBlep (rising, dt) - 1.0;
-        return x;
+        return 2.0 * phase - 1.0 - polyBlep (phase, dt);
     }
 
     func rampDownShape (phase: float, dt: float) : float {
-        float rising = phase < 1.0 - dt ? phase + dt : phase - 1.0 + dt;
-        float x = 1.0 - 2.0 * (phase - polyBlep (phase, dt)) - polyBlep (rising, dt);
-        return x;
+        return 1.0 - 2.0 * phase + polyBlep (phase, dt);
     }
 
     event midi (e: noteOn) {

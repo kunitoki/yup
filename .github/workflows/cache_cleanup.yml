@@ -8,7 +8,7 @@ name: Cache Cleanup
 
 on:
   workflow_run:
-    workflows: [Continuous Integration, Coverage, YUI Tooling]
+    workflows: [Continuous Integration, Coverage]
     types: [completed]
   delete:
   pull_request:

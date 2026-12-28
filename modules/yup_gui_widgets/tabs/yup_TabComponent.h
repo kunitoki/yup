@@ -85,7 +85,7 @@ public:
 
         @param tabId        A unique identifier for the tab.
         @param text         The text shown by the tab.
-        @param content      The page, which must outlive the tab.
+        @param content      The caller-owned page. Destroying it removes the tab.
         @param insertIndex  Where to insert the tab, or -1 to add it at the end.
 
         @returns The new tab, to configure its content.
@@ -153,6 +153,7 @@ private:
     void tabSelectionChanged (TabBar& bar, const Identifier& tabId) override;
     void tabRemoved (TabBar& bar, const Identifier& tabId) override;
 
+    void componentBeingDeleted (Component& component) override;
     void componentPropertyChanged (Component& component, const Identifier& name) override;
 
     TabBar tabBar;

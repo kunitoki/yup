@@ -25,6 +25,14 @@ namespace yup
 {
 
 //==============================================================================
+/** Scalar fields in the shared, pointer-independent kernel and event context tail. */
+namespace YdspContextField
+{
+constexpr int voiceIndex = sizeof (YdspKernelTransport);
+constexpr int sampleCount = voiceIndex + sizeof (int32);
+constexpr int samples = sampleCount + sizeof (int32);
+}
+
 /** The instruction set of the YDSP typed IR.
 
     The IR is a non-SSA, block-structured intermediate representation with
@@ -39,8 +47,9 @@ enum class YdspIrOp
     constB,
 
     // Runtime values
-    loadBlockSize,  // i32
-    loadSampleRate, // float
+    loadBlockSize,   // i32
+    loadSampleRate,  // float
+    loadContext,     // typed field at memIndex relative to the shared context tail
     // Payload fields of the dispatching event, addressed by their byte offset
     // in `memIndex` (valid only inside an event handler).
     loadEventFieldF, // float
@@ -90,7 +99,6 @@ enum class YdspIrOp
     subF,
     mulF,
     divF,
-    modF,
     negF,
 
     // Int arithmetic
@@ -178,17 +186,8 @@ enum class YdspIrOp
     lerpF,
     selectB, // a = cond (bool), b, c
 
-    // a * b + c with a *single* rounding - the one operation in this IR whose
-    // result a backend cannot reach by composing the others.
-    //
-    // float32 only, and that restriction is what makes it portable rather than
-    // a target-specific fast path: AArch64 and FMA3 x86-64 have it in hardware,
-    // and every other target reaches the identical value by computing the whole
-    // expression in float64 and rounding once at the end (2p + 2 = 50 bits fit
-    // in float64's 53, so the double rounding is provably innocuous for normal
-    // results). No such fallback exists for float64 - it would need float128 -
-    // so `fma()` on float64 operands is rejected in the analyzer rather than
-    // silently producing a different answer on different backends.
+    // Float32 only, rounded once. Scalar ones expand into float64 arithmetic
+    // on targets without FMA.
     //
     // @see YdspOptimizer::lowerFusedMultiplyAdd, YdspOptimizer::contractMultiplyAdd
     fmaF, // a * b + c
@@ -218,9 +217,16 @@ enum class YdspIrOp
     vreduceAddF, // scalar result = sum of a's lanes (reassociates - see the vectorizer)
     vinsertF,    // vector result = vector a (or zero if < 0) with lane memIndex set to scalar b
     vextractF,   // scalar result = lane memIndex of vector a
+    vslideF,     // vector result = the last lane of vector a, then all lanes of vector b but its last
+    vdeinterleaveF, // lane k = lane 2*k + memIndex (0 or 1) of a concatenated with b
+    vinterleaveF, // low (memIndex = 0) or high (1) half of a0,b0,a1,b1,...
     bitcastFtoI, // bitwise float32 -> int32 reinterpretation (scalar or packed)
     bitcastItoF, // bitwise int32 -> float32 reinterpretation (scalar or packed)
     ltUI,       // unsigned integer comparison; bounds checks reject negative indices
+    loadSample,      // float32 at checked planar index a of sample b
+    loadSampleField, // metadata of checked slot a, field offset memIndex
+    fft,             // real forward transform, memIndex selects the prepared plan
+    ifft,            // normalized real inverse transform
 };
 
 //==============================================================================
@@ -236,6 +242,7 @@ inline YdspValueType inferTypeFromOp (YdspIrOp op) noexcept
     {
         case YdspIrOp::constF:
         case YdspIrOp::loadSampleRate:
+        case YdspIrOp::loadSample:
         case YdspIrOp::loadEventFieldF:
         case YdspIrOp::loadParam:
         case YdspIrOp::loadParamOut:
@@ -247,7 +254,6 @@ inline YdspValueType inferTypeFromOp (YdspIrOp op) noexcept
         case YdspIrOp::subF:
         case YdspIrOp::mulF:
         case YdspIrOp::divF:
-        case YdspIrOp::modF:
         case YdspIrOp::negF:
         case YdspIrOp::itof:
         case YdspIrOp::absF:
@@ -290,6 +296,9 @@ inline YdspValueType inferTypeFromOp (YdspIrOp op) noexcept
         case YdspIrOp::vreduceAddF:
         case YdspIrOp::vinsertF:
         case YdspIrOp::vextractF:
+        case YdspIrOp::vslideF:
+        case YdspIrOp::vdeinterleaveF:
+        case YdspIrOp::vinterleaveF:
         case YdspIrOp::bitcastItoF:
             return YdspValueType::float32Type;
 
@@ -381,8 +390,11 @@ struct YdspIrInst
     bool boundedFloatToInt = false; // ftoi operand is finite and representable
     bool saturatingIntegerArithmetic = false; // source add/sub/mul; internal address arithmetic wraps
     bool overflowFreeIntegerArithmetic = false; // source add/sub/mul proven to stay in range, so left to wrap
-    bool keepsSeparateRounding = false; // add/sub never fused with its multiply: the scalar twin of a lane that rounds twice
-    int distributedStage = -1; // stage of a distributed sample loop: on the stage's own loop and on its copy in the scalar remainder
+    bool keepsSeparateRounding = false; // add/sub never fused with its multiply: another copy of the code has to give the same bits
+    bool isContraction = false; // compiler-formed FMA, not an explicit fma()
+    bool keepsOrder = false; // never reassociated, not even under fast math: another copy of the code has to give the same bits
+    uint8 vectorPowerBase = 0; // powF with a proven splat of 2 or 10
+    int distributedStage = -1; // stage of a distributed sample loop, on the stage's own loop
 
     // Incoming (predecessor block, value id) pairs for YdspIrOp::phi.
     std::vector<std::pair<int, int>> phiIncoming;
@@ -429,6 +441,7 @@ struct YdspIrLoop
     // but the header and body blocks are empty and fall through, so there is no
     // longer a region for a backend to recover around them.
     bool unrolled = false;
+    int settledFallback = -1; // entry to the moving path of a fixed-control specialization
 };
 
 //==============================================================================
@@ -438,8 +451,10 @@ struct YdspIrFunction
     String name;
 
     bool isSampleMode = true;
+    bool directFloatState = false;
     bool isInit = false; // one-shot init kernel (no sample/block loop)
     bool hasGuardedControlFlow = false; // preserve conditional evaluation and memory guards
+    bool readsOverwrittenInputs = false; // a sample reads an input after writing the output of the same index
 
     // Event-handler functions (lowered `event <input> (<param>: <shape>) { ... }`).
     bool isEventHandler = false;
@@ -484,10 +499,13 @@ struct YdspIrFunction
         bool readOnlyInProcess = false;
         bool compileTimeConstant = false;
         bool privateToProcess = false;
+        bool startsCleared = false;
     };
 
     // The plain (non-struct) state arrays the processor declares.
     std::vector<StateArray> stateArrays;
+    std::vector<YdspTransform> transforms;
+    std::vector<YdspPersistentState> persistentState;
 
     // Byte offset within a voice's scalar segment of the processor's
     // `[[ role: voiceActivity ]]` flag, or -1 when it declares none. The
@@ -518,7 +536,7 @@ struct YdspIrFunction
     // the exact reason it stayed scalar. Empty when the vectorizer did not run.
     std::vector<YdspVectorizationResult> vectorizationResults;
 
-    // Set when a widened accumulator was halved. Unlike the loop flags this is
+    // Set when a fast-math sum was split. Unlike the loop flags this is
     // per-function rather than per-loop: the chain it rewrites lives in a block,
     // and after unrolling that block no longer belongs to any loop.
     bool reductionSplit = false;
@@ -549,6 +567,24 @@ struct YdspIrFunction
     // The sources YdspIrInst::sourceIndex addresses: file paths, or the names
     // of sources that are not files.
     std::vector<String> sourceIds;
+
+    /** True when consecutive strict four-lane calls can share their range reduction. */
+    bool isStrictSinCosPair (const YdspIrBlock& block, size_t i) const noexcept
+    {
+        return i < block.insts.size() && i + 1 < block.insts.size() && canPairSinCos (block.insts[i], block.insts[i + 1]);
+    }
+
+    /** The caller must ensure the angle is unchanged between the two calls. */
+    bool canPairSinCos (const YdspIrInst& a, const YdspIrInst& b) const noexcept
+    {
+        if (fastMath || ! vectorMathEnabled || vectorWidth != 4)
+            return false;
+        return ((a.op == YdspIrOp::sinF && b.op == YdspIrOp::cosF)
+                || (a.op == YdspIrOp::cosF && b.op == YdspIrOp::sinF))
+            && a.a == b.a && a.result != a.a && a.result != b.result && laneCountOf (a.a) == 4
+            && laneCountOf (a.result) == 4 && laneCountOf (b.result) == 4
+            && valueTypes[a.result] == YdspValueType::float32Type && valueTypes[b.result] == YdspValueType::float32Type;
+    }
 
     /** Returns the lane count of a value id (1 unless the vectorizer widened it). */
     int laneCountOf (int value) const noexcept

@@ -1,0 +1,48 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+import std.math.SamplePlayback as playback;
+
+processor Sampler {
+    output stream left, right;
+    input parameter float speed = 1.0 [[ name: "Playback Speed", min: 0.0, max: 4.0 ]];
+    input parameter int loopStart = 0 [[ name: "Loop Start", min: 0, max: 16777216 ]];
+    input parameter int loopEnd = 0 [[ name: "Loop End", min: 0, max: 16777216 ]];
+    state float64 position;
+    state int rightChannel;
+
+    init { rightChannel = sampleChannels > 1 ? 1 : 0; }
+
+    process {
+        left = playback.linearLoop (0, 0, position, loopStart, loopEnd);
+        right = playback.linearLoop (0, rightChannel, position, loopStart, loopEnd);
+        position = playback.advanceLoop (0, position, speed, loopStart, loopEnd);
+    }
+}
+
+graph StereoSampler {
+    node player = Sampler;
+    input player.speed;
+    input player.loopStart;
+    input player.loopEnd;
+    output player.left;
+    output player.right;
+}

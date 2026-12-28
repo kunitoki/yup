@@ -44,6 +44,7 @@ class YdspEventRouter
 public:
     using Node = YdspGraphNode;
     using VoiceGroup = YdspVoiceGroup;
+    using NoteKey = VoiceGroup::NoteKey;
 
     //==============================================================================
     YdspEventRouter (std::vector<Node>& nodesToUse, std::vector<VoiceGroup>& voiceGroupsToUse, std::atomic<uint64_t>& droppedEventCountToUse) noexcept;
@@ -75,9 +76,21 @@ public:
     /** Discards every playing note. */
     void releaseAllNotes();
 
+    /** Routes a validated identified event at the requested host frame. */
+    void ingestNote (const YdspNoteEvent& event, int sampleOffset);
+
+    /** Consumes framed SysEx directly from MidiBuffer without allocating a MidiMessage. */
+    void ingestSysEx (const uint8* bytes, int size, int eventInputIndex, int sampleOffset);
+
+    /** Routes a raw packet without passing through the MIDI note tracker. */
+    void ingestUmp (YdspUmpEvent event);
+
+    YdspUmpOutput* umpOut = nullptr; /**< Borrowed only while processing a block. */
+    int midiOutputOrigin = 0; /**< Host frame of this chunk; internal events stay chunk-relative. */
+
     //==============================================================================
-    /** Queues the events of a block of MIDI for the voices they reach. */
-    void ingest (const MidiBuffer& midi, int eventInputIndex);
+    /** Routes a single MIDI message in chronological input order. */
+    void ingest (const MidiMessage& message, int eventInputIndex, int sampleOffset);
 
     /** Routes what a node emitted in this block, and what it emitted earlier that is due. */
     void drainOutputEvents (Node& node, int srcNodeIndex, int blockSize, MidiBuffer* midiOut)
@@ -110,12 +123,16 @@ private:
     {
         int nodeIndex = -1;
         int localSlot = -1; // the member's own input-event endpoint slot
+
+        bool operator== (const GroupEventTarget&) const = default;
     };
 
     struct GroupEventBucket
     {
         int groupIndex = -1;
         std::vector<GroupEventTarget> targets;
+
+        bool operator== (const GroupEventBucket&) const = default;
     };
 
     //==============================================================================
@@ -123,25 +140,25 @@ private:
     void ingestChannelMessage (const MidiMessage& message, int eventInputIndex);
     void scheduleAllSoundOff (int eventInputIndex);
     void cancelPendingCalls (Node& node);
-    void routeEvent (YdspEventShape shape, uint16_t noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex);
-    void dispatchEventToNode (Node& node, YdspEventShape shape, uint16_t noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex);
-    void dispatchEventToGroup (const GroupEventBucket& bucket, VoiceGroup& group, YdspEventShape shape, uint16_t noteId, const YdspEventPayload& payload, int sampleOffset, int origin);
+    void routeEvent (YdspEventShape shape, NoteKey noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex);
+    void dispatchEvent (const Node::RoutedEventEdge& route, YdspEventShape shape, NoteKey noteId, const YdspEventPayload& payload, int sampleOffset);
+    void dispatchEventToGroup (int origin, YdspEventShape shape, NoteKey noteId, const YdspEventPayload& payload, int sampleOffset);
     void routeOutputEvents (Node& node, int srcNodeIndex, int blockSize, MidiBuffer* midiOut);
-    void deliverResolvedEvent (int dstNode, int dstEventInputIndex, int srcNodeIndex, int64_t shapeTag, const YdspEventContext& fields, int sampleOffset, int blockSize, MidiBuffer* midiOut);
+    void deliverResolvedEvent (const Node::RoutedEventEdge& route, int srcNodeIndex, int64_t shapeTag, const YdspEventContext& fields, int sampleOffset, int blockSize, MidiBuffer* midiOut);
 
     static bool handlesShape (const Node& node, int eventInputIndex, YdspEventShape shape) noexcept;
     static bool subscribesTo (const Node& node, int eventInputIndex) noexcept;
 
     void pushPendingCall (Node& node, int voice, int sampleOffset, YdspEventShape shape, const YdspEventPayload& payload, int eventInputIndex);
-    void resolveNoteOn (Node& node, VoiceGroup& group, uint16_t noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex);
-    void resolveNoteOff (Node& node, VoiceGroup& group, uint16_t noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex);
-    void resolveMonoNoteOn (Node& node, VoiceGroup& group, uint16_t noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex);
-    void resolveMonoNoteOff (Node& node, VoiceGroup& group, uint16_t noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex);
+    void resolveNoteOn (Node& node, VoiceGroup& group, NoteKey noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex);
+    void resolveNoteOff (Node& node, VoiceGroup& group, NoteKey noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex);
+    void resolveMonoNoteOn (Node& node, VoiceGroup& group, NoteKey noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex);
+    void resolveMonoNoteOff (Node& node, VoiceGroup& group, NoteKey noteId, const YdspEventPayload& payload, int sampleOffset, int eventInputIndex);
     void soundMonoNote (Node& node, VoiceGroup& group, int heldIndex, int sampleOffset, bool isLegato);
 
     //==============================================================================
-    /** The number of simultaneously playing notes tracked without allocating. */
-    static constexpr int maxTrackedNotes = 128;
+    /** The instrument tracks one note per channel/pitch, even after voice stealing. */
+    static constexpr int maxTrackedNotes = 16 * 128;
 
     std::vector<Node>& nodes;
     std::vector<VoiceGroup>& voiceGroups;
@@ -156,8 +173,7 @@ private:
     // from explicit `graphInput -> node.inputEvent;` connections only - a
     // graph input event has no implicit broadcast to same-named node inputs.
     std::vector<std::vector<Node::RoutedEventEdge>> graphInputRouting;
-    std::vector<std::vector<GroupEventBucket>> groupEventBuckets;      // per port
-    std::vector<std::vector<Node::RoutedEventEdge>> singleEventRoutes; // per port
+    std::vector<GroupEventBucket> groupEventBuckets;
 
     int currentSampleOffset = 0;
 

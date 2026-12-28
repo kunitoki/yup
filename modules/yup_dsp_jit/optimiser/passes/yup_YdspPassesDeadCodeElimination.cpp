@@ -253,6 +253,9 @@ void YdspOptimizer::removeUnreachableBlocks (YdspIrFunction& fn)
         return loop.headerBlock < 0;
     }), fn.loops.end());
 
+    for (size_t i = 0; i < fn.loops.size(); ++i)
+        fn.loops[i].id = static_cast<int> (i);
+
     std::vector<YdspIrBlock> compacted (static_cast<size_t> (next));
 
     for (size_t i = 0; i < fn.blocks.size(); ++i)

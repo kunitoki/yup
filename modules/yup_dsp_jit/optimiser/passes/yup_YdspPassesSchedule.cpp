@@ -62,7 +62,6 @@ int scheduleLatencyOf (YdspIrOp op) noexcept
         case YdspIrOp::sqrtF:
             return 10;
 
-        case YdspIrOp::modF:
         case YdspIrOp::divI:
         case YdspIrOp::modI:
             return 12;
@@ -86,7 +85,6 @@ int scheduleLatencyOf (YdspIrOp op) noexcept
         case YdspIrOp::fmodF:
         case YdspIrOp::atan2F:
         case YdspIrOp::roundF:
-        case YdspIrOp::copysignF:
             return 20;
 
         default:
@@ -106,6 +104,8 @@ bool isScheduleBarrierOp (YdspIrOp op) noexcept
         case YdspIrOp::traceInt:
         case YdspIrOp::traceFloat:
         case YdspIrOp::traceCommit:
+        case YdspIrOp::fft:
+        case YdspIrOp::ifft:
         case YdspIrOp::emitEvent:
             return true;
 
@@ -429,6 +429,8 @@ bool scheduleRegion (YdspIrFunction& fn,
                      const std::vector<std::optional<int64_t>>& globalIntConstants,
                      const std::vector<char>& usedInOtherBlock,
                      const std::vector<char>& nonUnrolledInductions,
+                     YdspLoopSchedule policy,
+                     int registers,
                      ScheduleWorkspace& ws)
 {
     if (regionEnd <= regionStart + 1)
@@ -759,6 +761,27 @@ bool scheduleRegion (YdspIrFunction& fn,
             if (srcInst >= n)
                 ++remainingUses[static_cast<size_t> (srcInst)];
 
+    // The most float values live at once if the region ran in the given order.
+    const auto peakLiveFp = [&, uses = remainingUses, live = liveFp] (const auto& instructionAt)
+    {
+        auto left = uses;
+        int now = live, peak = live;
+
+        for (int i = 0; i < n; ++i)
+        {
+            const auto u = static_cast<size_t> (instructionAt (i));
+
+            for (const int srcInst : rawInputs[u])
+                if (--left[static_cast<size_t> (srcInst)] == 0 && instanceIsFp[static_cast<size_t> (srcInst)])
+                    --now;
+
+            if (left[u] > 0 && instanceIsFp[u])
+                peak = std::max (peak, ++now);
+        }
+
+        return peak;
+    };
+
     // Reset touched workspace arrays before scheduling loop.
     ws.resetTouched();
 
@@ -773,6 +796,49 @@ bool scheduleRegion (YdspIrFunction& fn,
     for (int i = 0; i < n; ++i)
         if (inDegree[static_cast<size_t> (i)] == 0)
             ready.push_back (i);
+
+    // Walk the existing dependency graph back from the outputs. Shared products
+    // belong to their earliest consumer. Only prioritize ready instructions;
+    // store aliasing and each row's arithmetic order remain graph constraints.
+    std::vector<int> mixGroup;
+    if (policy == YdspLoopSchedule::mix2 || policy == YdspLoopSchedule::mix4)
+    {
+        using Op = YdspIrOp;
+        const int width = policy == YdspLoopSchedule::mix2 ? 2 : 4;
+        int rows = 0;
+        mixGroup.assign (numInstances, -1);
+        for (int i = 0; i < n; ++i)
+            if (insts[regionStart + i].op == Op::storeOutput)
+                mixGroup[i] = rows++;
+
+        int products = 0;
+        bool shared = false;
+        for (int i = n - 1; i >= 0 && rows > width; --i)
+        {
+            if (mixGroup[i] < 0)
+                continue;
+            const auto op = insts[regionStart + i].op;
+            if (op == Op::mulF || op == Op::fmaF || op == Op::fmsubF)
+                ++products;
+            else if (op != Op::addF && op != Op::subF && op != Op::storeOutput)
+                continue;
+
+            for (const auto input : rawInputs[i])
+            {
+                if (! instanceIsFp[input])
+                    continue;
+                auto& row = mixGroup[input];
+                shared |= row >= 0 && row != mixGroup[i];
+                if (row < 0 || row > mixGroup[i])
+                    row = mixGroup[i];
+            }
+        }
+        if (shared && products >= 2 * rows)
+            for (auto& row : mixGroup)
+                row = std::max (row, 0) / width;
+        else
+            mixGroup.clear();
+    }
 
     std::vector<int> schedule;
     schedule.reserve (static_cast<size_t> (n));
@@ -834,13 +900,14 @@ bool scheduleRegion (YdspIrFunction& fn,
         if (! anyReadyNow)
             currentCycle = minEarliest;
 
-        const bool fpHigh = liveFp >= softFpLimit;
-        const bool gpHigh = liveGp >= softGpLimit;
+        const bool fpHigh = policy == YdspLoopSchedule::pressure || (policy != YdspLoopSchedule::latency && liveFp >= softFpLimit);
+        const bool gpHigh = policy == YdspLoopSchedule::pressure || (policy != YdspLoopSchedule::latency && liveGp >= softGpLimit);
         const bool highPressure = fpHigh || gpHigh;
 
         struct CandidateScore
         {
             int idx = -1;
+            int group = 0;
             int pressureDelta = 0;
             int netDelta = 0;
             bool unlocks = false;
@@ -860,6 +927,7 @@ bool scheduleRegion (YdspIrFunction& fn,
 
             CandidateScore s;
             s.idx = readyPos;
+            s.group = mixGroup.empty() ? 0 : mixGroup[u];
             s.pressureDelta = (fpHigh ? dFp : 0) + (gpHigh ? dGp : 0);
             s.netDelta = dFp + dGp;
             s.unlocks = highPressure && s.pressureDelta > 0 && unlocksReadyConsumer (u);
@@ -873,6 +941,9 @@ bool scheduleRegion (YdspIrFunction& fn,
 
         const auto isBetter = [highPressure] (const CandidateScore& a, const CandidateScore& b) noexcept -> bool
         {
+            if (a.group != b.group)
+                return a.group < b.group;
+
             if (highPressure)
             {
                 if (a.pressureDelta != b.pressureDelta)
@@ -985,6 +1056,12 @@ bool scheduleRegion (YdspIrFunction& fn,
     if (! orderChanged)
         return false;
 
+    // The new order advances independent chains together. When that takes a whole register
+    // file more, spilling costs more than the latency it hides.
+    if (policy == YdspLoopSchedule::automatic
+        && peakLiveFp ([&] (int i) { return schedule[static_cast<size_t> (i)]; }) > peakLiveFp ([] (int i) { return i; }) + registers)
+        return false;
+
     std::vector<YdspIrInst> reordered;
     reordered.reserve (static_cast<size_t> (n));
 
@@ -1003,7 +1080,7 @@ bool scheduleRegion (YdspIrFunction& fn,
 
 bool YdspOptimizer::scheduleInstructions (YdspIrFunction& fn)
 {
-    if (fn.blocks.empty())
+    if (fn.blocks.empty() || loopSchedule == YdspLoopSchedule::natural)
         return false;
 
     const auto valueTypes = resolveValueTypes (fn);
@@ -1146,6 +1223,142 @@ bool YdspOptimizer::scheduleInstructions (YdspIrFunction& fn)
             if (totalUses[v] > localUses[v])
                 usedInOtherBlock[v] = 1;
 
+        auto& ops = fn.blocks[blockIndex].insts;
+
+        // Bring separated vector calls together so both backends can share range reduction.
+        if (! fn.fastMath && fn.vectorMathEnabled && fn.vectorWidth == 4)
+        {
+            for (size_t i = schedStart; i + 2 < schedEnd; ++i)
+            {
+                const auto& first = ops[i];
+                if (first.op != YdspIrOp::sinF && first.op != YdspIrOp::cosF)
+                    continue;
+                if (fn.isStrictSinCosPair (block, i))
+                {
+                    ++i;
+                    continue;
+                }
+                for (size_t j = i + 1; j < schedEnd && j <= i + 32; ++j)
+                {
+                    const auto& next = ops[j];
+                    if (next.result < 0 || next.result == first.a || (isScheduleBarrierOp (next.op) && ! isLibraryCall (next.op)))
+                        break;
+                    if (! fn.canPairSinCos (first, next))
+                        continue;
+                    if (defCount[next.result] == 1 && ! usedInOtherBlock[next.result]
+                        && std::none_of (ops.begin() + i, ops.begin() + j, [&] (const auto& op)
+                            { return op.a == next.result || op.b == next.result || op.c == next.result; }))
+                    {
+                        std::rotate (ops.begin() + i + 1, ops.begin() + j, ops.begin() + j + 1);
+                        changed = true;
+                        ++i;
+                    }
+                    break;
+                }
+            }
+        }
+
+        // Cluster independent paired calls before the serial work that uses their results.
+        size_t previousEnd = 0;
+        for (size_t i = schedStart; induction >= 0 && i + 1 < schedEnd; ++i)
+        {
+            if (! fn.isStrictSinCosPair (block, i))
+                continue;
+            const auto start = previousEnd;
+            previousEnd = i + 2;
+            if (start == 0 || i <= start + 16 || i - start > 256)
+                continue;
+            std::vector<int> needed { ops[i].a };
+            std::vector<size_t> slice { i + 1, i };
+            const auto readsMovedResult = [&] (int value)
+            {
+                return value >= 0 && std::any_of (slice.begin(), slice.end(), [&] (size_t index) { return ops[index].result == value; });
+            };
+            bool safe = true;
+            for (size_t j = i; safe && j-- > start;)
+            {
+                const auto& op = ops[j];
+                if (readsMovedResult (op.a) || readsMovedResult (op.b) || readsMovedResult (op.c))
+                {
+                    safe = false;
+                    break;
+                }
+                if (op.result < 0)
+                {
+                    safe = op.op == YdspIrOp::storeOutput;
+                    continue;
+                }
+                if (std::find (needed.begin(), needed.end(), op.result) == needed.end())
+                    continue;
+                using Op = YdspIrOp;
+                if (slice.size() >= 16 || (op.op != Op::sinF && op.op != Op::cosF && op.op != Op::vsplat
+                                           && op.op != Op::mulF && op.op != Op::addF && op.op != Op::subF
+                                           && op.op != Op::minF && op.op != Op::maxF))
+                {
+                    safe = false;
+                    break;
+                }
+                slice.push_back (j);
+                needed.push_back (op.a);
+                if (op.b >= 0)
+                    needed.push_back (op.b);
+            }
+            if (! safe || std::any_of (slice.begin(), slice.end(), [&] (size_t j)
+                { return defCount[ops[j].result] != 1 || usedInOtherBlock[ops[j].result]; }))
+                continue;
+            size_t dest = start;
+            for (auto it = slice.rbegin(); it != slice.rend(); ++it, ++dest)
+                std::rotate (ops.begin() + dest, ops.begin() + *it, ops.begin() + *it + 1);
+            previousEnd = dest;
+            changed = true;
+        }
+
+        // Sink independent work across calls without extending arithmetic operand lifetimes.
+        for (size_t i = schedEnd; induction >= 0 && i-- > schedStart;)
+        {
+            const auto& leaf = ops[i];
+            const bool arithmetic = leaf.op == YdspIrOp::addF || leaf.op == YdspIrOp::subF || leaf.op == YdspIrOp::mulF;
+            if ((! arithmetic && leaf.op != YdspIrOp::loadInput && leaf.op != YdspIrOp::vsplat)
+                || leaf.result < 0 || static_cast<size_t> (leaf.result) >= numValues
+                || defCount[leaf.result] != 1 || usedInOtherBlock[leaf.result])
+                continue;
+
+            size_t lastCall = i;
+            for (size_t j = i + 1; j < schedEnd && j <= i + 32; ++j)
+            {
+                const auto& next = ops[j];
+                if (next.result < 0 || next.result == leaf.a || next.result == leaf.b || next.op == YdspIrOp::phi
+                    || (isValueIdOperand (next.op, 0) && next.a == leaf.result) || next.b == leaf.result || next.c == leaf.result)
+                    break;
+                if (isLibraryCall (next.op))
+                    lastCall = j;
+            }
+            if (lastCall > i && arithmetic)
+            {
+                const auto liveAfter = [&] (int value)
+                {
+                    for (size_t k = lastCall + 1; k < schedEnd && k <= lastCall + 32; ++k)
+                    {
+                        const auto& use = ops[k];
+                        if ((isValueIdOperand (use.op, 0) && use.a == value)
+                            || (isValueIdOperand (use.op, 1) && use.b == value)
+                            || (isValueIdOperand (use.op, 2) && use.c == value))
+                            return true;
+                        if (use.result == value)
+                            break;
+                    }
+                    return false;
+                };
+                if (! liveAfter (leaf.a) || ! liveAfter (leaf.b))
+                    continue;
+            }
+            if (lastCall > i)
+            {
+                std::rotate (ops.begin() + i, ops.begin() + i + 1, ops.begin() + lastCall + 1);
+                changed = true;
+            }
+        }
+
         // Partition [schedStart, schedEnd) at call/event/trace boundaries so
         // values do not get hoisted across clobbering calls or past remat leaves.
         size_t regionStart = schedStart;
@@ -1168,6 +1381,8 @@ bool YdspOptimizer::scheduleInstructions (YdspIrFunction& fn)
                                            globalIntConstants,
                                            usedInOtherBlock,
                                            nonUnrolledInductions,
+                                           loopSchedule,
+                                           vectorWidth == 4 && targetHasPackedFusedMultiplyAdd ? 32 : 16,
                                            workspace);
             }
 

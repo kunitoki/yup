@@ -47,6 +47,139 @@ std::unique_ptr<YdspAnalyzedProgram> analyze (StringRef source, YdspDiagnostics&
 
 //==============================================================================
 
+TEST (YdspSemanticAnalyzerTests, AcceptsTransformsInSampleAndBlockProcesses)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        processor Small {
+            output stream out;
+            state float samples[64], bins[128];
+            process { fft (samples, bins); ifft (bins, samples); out = samples[0]; }
+        }
+        processor Large {
+            output stream out;
+            state float samples[65536], bins[131072];
+            process block { fft (samples, bins); ifft (bins, samples); out[0] = samples[0]; }
+        }
+        graph G { output stream a, b; node p = Small; node q = Large; connection { p.out -> a; q.out -> b; } }
+    )YDSP", diagnostics);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidTransformBuffers)
+{
+    for (const auto* statement : { "fft (samples);", "fft (samples, bins, samples);",
+                                   "fft (samples[0], bins);", "fft (ints, bins);", "ifft (bins, doubles);",
+                                   "fft (samples, samples);", "ifft (samples, bins);",
+                                   "fft (shorter, samples);", "ifft (longer, odd);", "fft (huge, twiceHuge);" })
+    {
+        YdspDiagnostics diagnostics;
+        analyze (String (R"YDSP(
+            processor P {
+                output stream out;
+                state float samples[64], bins[128], shorter[32], odd[96], longer[192], huge[131072], twiceHuge[262144];
+                state int ints[64];
+                state float64 doubles[64];
+                process {
+        )YDSP") + statement + " out = 0; } } graph G { node p = P; output p.out; }", diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << statement;
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsTransformsOutsideProcess)
+{
+    for (const auto* body : { "init { fft (samples, bins); }",
+                              "event midi (e: noteOn) { ifft (bins, samples); }",
+                              "func f (): float { fft (samples, bins); return 0; }" })
+    {
+        YdspDiagnostics diagnostics;
+        analyze (String ("processor P { input event midi; output stream out; state float samples[64], bins[128]; ")
+                     + body + " process { out = 0; } } graph G { node p = P; output p.out; }", diagnostics);
+        EXPECT_TRUE (diagnostics.toString().contains ("only allowed in process")) << diagnostics.toString();
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, MandatoryFeedbackLoweringRespectsDisabledChainFusion)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        processor Sum { input stream dry, previous; output stream wet; process { wet = dry + previous; } }
+        processor Pass { input stream in; output stream out; process { out = in; } }
+        graph G { input stream x; output stream y; process = x : Pass : Pass : (Sum ~ _) : y; }
+    )YDSP", diagnostics, false);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    EXPECT_EQ (3u, program->graph.nodes.size());
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsMismatchedVectorSignatures)
+{
+    YdspDiagnostics scalarDiagnostics;
+    analyze ("func pair (): float<2> { return float<2>(0); } processor P { output stream out; process { out = pair(); } }"
+             " graph G { node p = P; output p.out; }", scalarDiagnostics);
+    EXPECT_TRUE (scalarDiagnostics.toString().contains ("scalar expression"));
+
+    for (const auto* helper : { "func f (x: float<3>): float<2> { return float<2>(0); }",
+                                "func f (x: float): float<2> { return float<2>(x); }",
+                                "func f (x: float<2>): float<2> { return x[0]; }",
+                                "func f (x: float<2>): float<3> { return x; }",
+                                "func f (x: float<2>): float<2> { if (x[0] > 0) { return x; } }" })
+    {
+        YdspDiagnostics diagnostics;
+        analyze (String (helper) + " processor P { output stream out; process { out = f (float<2>(1))[0]; } }"
+                                   " graph G { node p = P; output p.out; }", diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << helper;
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidVectorState)
+{
+    for (const auto* declaration : { "state float<2> v[2];",
+                                     "state int<2> v;",
+                                     "state float<2> v = {};",
+                                     "state float<2> v = float<3>(0);",
+                                     "state float<2> v; init { v = 0; }",
+                                     "state float<2> v; init { v[2] = 1; }" })
+    {
+        YdspDiagnostics diagnostics;
+        analyze (String ("processor P { output stream out; ") + declaration
+                     + " process { out = 0; } } graph G { node p = P; output p.out; }",
+                 diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << declaration;
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidFixedVectors)
+{
+    const auto reject = [] (const String& body, const String& message)
+    {
+        YdspDiagnostics diagnostics;
+        analyze ("processor P { output stream out; process { " + body
+                     + " } } graph G { output stream y; process = P : y; }",
+                 diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << body;
+        EXPECT_TRUE (diagnostics.toString().contains (message)) << body << ": " << diagnostics.toString();
+    };
+    reject ("float<1> v; out = 0;", "Vector width");
+    reject ("let v = float<17>(0); out = 0;", "Vector width");
+    reject ("let v = int<2>(1); out = 0;", "Only float32 vectors");
+    reject ("let v = float<3>(1, 2); out = 0;", "one argument per lane");
+    reject ("let v = float<2>(true, 2); out = 0;", "float32 lane");
+    reject ("float<3> v = float<2>(0); out = 0;", "vector width");
+    reject ("float<2> v; v = float<3>(0); out = 0;", "vector width");
+    reject ("let v = float<2>(0) + float<3>(0); out = 0;", "equal widths");
+    reject ("let v = float<2>(0) * 2; out = 0;", "equal widths");
+    reject ("let v = float<2>(0); let same = v == v; out = 0;", "Vector arithmetic");
+    reject ("out = dot (float<2>(1));", "expects 2 arguments");
+    reject ("out = dot (1.0, 2.0);", "two float vectors");
+    reject ("out = dot (float<2>(1), 2.0);", "two float vectors");
+    reject ("out = dot (float<2>(1), float<3>(2));", "equal widths");
+    reject ("float<2> v; out = v;", "scalar expression");
+    reject ("float<2> v; out = v[2];", "out of bounds");
+    reject ("float<2> v; v[-1] = 1; out = 0;", "out of bounds");
+    reject ("float<2> v; int i = 1; out = v[i];", "integer literal");
+    reject ("let v = float<2>(0); v[0] = 1; out = 0;", "immutable local");
+}
+
 TEST (YdspSemanticAnalyzerTests, RejectsConstantOutOfBoundsIndices)
 {
     for (const auto* expression : { "table[-1]", "table[2]", "voices[2].level", "voices[0].taps[2]" })
@@ -157,6 +290,38 @@ TEST (YdspSemanticAnalyzerTests, AnalyzesBlockProcessorWithLoop)
 
     const auto& processor = analyzed->processors[0];
     EXPECT_EQ (YdspProcessMode::block, processor.mode);
+}
+
+TEST (YdspSemanticAnalyzerTests, CompilesIndexedStreamAccessInBlockHelpers)
+{
+    YdspCompiler compiler;
+    auto result = compiler.compile (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float last;
+            func copyAt (i: int): float { out[i] = in[i]; return out[i]; }
+            process block { for i in 0..blockSize { last = copyAt (i); } }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP");
+    EXPECT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsBareStreamsInBlockHelpers)
+{
+    YdspDiagnostics diagnostics;
+    analyze (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            func copy (): float { out = in; return 0.0; }
+            process block { out[0] = copy(); }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP", diagnostics);
+    EXPECT_TRUE (diagnostics.toString().contains ("Array 'in' must be indexed")) << diagnostics.toString();
+    EXPECT_TRUE (diagnostics.toString().contains ("Output stream 'out' must be indexed")) << diagnostics.toString();
 }
 
 TEST (YdspSemanticAnalyzerTests, AnalyzesConstantLoopBound)
@@ -731,7 +896,7 @@ TEST (YdspSemanticAnalyzerTests, DoesNotWarnOnKnownEndpointAnnotationKeys)
             << diagnostics.getItem (i).message;
 }
 
-TEST (YdspSemanticAnalyzerTests, RejectsRecursionOperator)
+TEST (YdspSemanticAnalyzerTests, RejectsRecursionWithTwoReturnPathInputs)
 {
     YdspDiagnostics diagnostics;
 
@@ -811,6 +976,580 @@ TEST (YdspSemanticAnalyzerTests, AnalyzesProcessorWithMultiParamFunction)
     ASSERT_NE (nullptr, analyzed);
 }
 
+TEST (YdspSemanticAnalyzerTests, StaticIfSelectsOnlyTheLiveBlockPerSpecialization)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        let Limit = 1;
+        processor P (N: int = 1) {
+            input stream in; output stream out;
+            state float buf[N];
+            process {
+                static if (N > Limit && size (buf) >= 2) { out = buf[1]; }
+                else { out = in; }
+            }
+        }
+        graph G { input stream x; output stream y; process = x : P : P (N = 2) : y; }
+    )YDSP", diagnostics, false);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    ASSERT_EQ (2u, program->processors.size());
+    for (const auto& processor : program->processors)
+    {
+        const auto& body = processor.decl->process->body;
+        ASSERT_EQ (1u, body.size());
+        ASSERT_EQ (YdspStmtKind::block, body[0]->kind);
+        ASSERT_EQ (1u, body[0]->children.size());
+        const auto& assignment = *body[0]->children[0];
+        ASSERT_EQ (YdspStmtKind::assign, assignment.kind);
+        EXPECT_EQ (processor.states[0]->arraySize == 1 ? YdspExprKind::identifier : YdspExprKind::index, assignment.value->kind);
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, StaticIfSkipsDeadNamesAndNestedConditions)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        let K = 2;
+        func next (x: float): float {
+            static if (9007199254740993 == 9007199254740992) { return missing; }
+            static if (false) { let K = missing; static if (x > 0) { return unknown; } }
+            static if (K == 2) { return x; } else { return missing; }
+        }
+        processor P { output stream out; process { out = next (1.0); } }
+        graph G { node p = P; output p.out; }
+    )YDSP", diagnostics);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+}
+
+TEST (YdspSemanticAnalyzerTests, StaticIfRejectsRuntimeConditionsAndChecksLiveStatements)
+{
+    for (const auto* condition : { "sampleRate > 0", "in > 0", "true" })
+    {
+        YdspDiagnostics diagnostics;
+        const auto source = String ("processor P { input stream in; output stream out; process { static if (") + condition
+                          + ") { out = missing; } else { out = in; } } } graph G { input stream x; output stream y; process = x : P : y; }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.toString().contains (String (condition) == "true" ? "missing" : "compile-time constant")) << diagnostics.toString();
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, StaticForSubstitutesScopedIndicesBeforeNestedExpansion)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        processor P (N: int = 2) {
+            output stream out;
+            state float buf[N];
+            process {
+                static for i in 0..size (buf) {
+                    let sample = buf[i];
+                    static for j in 0..i + 1 {
+                        static if (j <= i) { buf[j] = sample; }
+                        else { missing = 1; }
+                    }
+                }
+                static for i in 0..0 { missing = i; }
+                static for i in 0..N let local = i;
+                out = buf[0];
+            }
+        }
+        graph G { node p = P; output p.out; }
+    )YDSP", diagnostics, false);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    const auto& body = program->processors.front().decl->process->body;
+    ASSERT_EQ (4u, body.size());
+    ASSERT_EQ (2u, body[0]->children.size());
+    for (size_t i = 0; i < 2; ++i)
+    {
+        const auto& iteration = body[0]->children[i]->children;
+        ASSERT_EQ (2u, iteration.size());
+        ASSERT_EQ (YdspExprKind::index, iteration[0]->value->kind);
+        const auto& index = *iteration[0]->value->children.back();
+        EXPECT_EQ (YdspExprKind::intLiteral, index.kind);
+        EXPECT_EQ (static_cast<int> (i), index.integer);
+        EXPECT_EQ (i + 1, iteration[1]->children.size());
+    }
+    EXPECT_TRUE (body[1]->children.empty());
+    ASSERT_EQ (2u, body[2]->children.size());
+    EXPECT_EQ (YdspStmtKind::block, body[2]->children.front()->kind);
+}
+
+TEST (YdspSemanticAnalyzerTests, RendersNestedStaticForWithDependentBounds)
+{
+    YdspCompiler compiler;
+    auto result = compiler.compile (R"YDSP(
+        processor P {
+            output stream out;
+            process {
+                int sum = 0;
+                static for i in 0..3 {
+                    static for j in 0..i + 1 {
+                        sum = sum + i * 10 + j;
+                    }
+                }
+                out = float (sum);
+            }
+        }
+        graph G { node p = P; output p.out; }
+    )YDSP");
+    ASSERT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
+    auto graph = std::move (result).getValue();
+    ASSERT_TRUE (graph->prepare (48000.0, 1).wasOk());
+    float sample = 0.0f;
+    YdspOutputBuffer outputs[] { Span<float> (&sample, 1) };
+    ASSERT_EQ (YdspProcessResult::ok, graph->process ({ {}, outputs, 1 }));
+    EXPECT_FLOAT_EQ (84.0f, sample);
+}
+
+TEST (YdspSemanticAnalyzerTests, StaticForRejectsInvalidBoundsAndExcessiveExpansion)
+{
+    for (const auto* loop : { "1..3 {}", "0..-1 {}", "0..2.5 {}", "0..blockSize {}", "0..257 {}", "0..256 { static for j in 0..256 {} }" })
+    {
+        YdspDiagnostics diagnostics;
+        const auto source = String ("processor P { output stream out; process { static for i in ") + loop
+                          + " out = 0.0; } } graph G { node p = P; output p.out; }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics)) << loop;
+        EXPECT_TRUE (diagnostics.toString().contains ("static for")) << loop << diagnostics.toString();
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, SharesProcessorSpecializationsByValue)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        let Taps = 4;
+        processor Delay (N: int = 1, M: int = 2) {
+            input stream in; output stream out;
+            process { out = (in @ N) + (in @ M); }
+        }
+        graph G {
+            input stream x; output stream y;
+            process = x <: (Delay (N = Taps), Delay (M = 2, N = 4), Delay (N = 3)) :> y;
+        }
+    )YDSP", diagnostics, false);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    ASSERT_EQ (2u, program->processors.size());
+    ASSERT_EQ (3u, program->graph.nodes.size());
+    EXPECT_EQ ("Delay#0", program->graph.nodes[0].instanceName);
+    EXPECT_EQ (program->graph.nodes[0].processor, program->graph.nodes[1].processor);
+    EXPECT_NE (program->graph.nodes[0].processor, program->graph.nodes[2].processor);
+}
+
+TEST (YdspSemanticAnalyzerTests, ForwardsGraphConstantsAndSharesEquivalentVariants)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        let Long = 8;
+        processor Value (Size: int = 1) { output stream y; process { y = float (Size); } }
+        graph Patch (N: int = 4) [[ main ]] {
+            node a = Wrap (Count = N);
+            node b = Wrap (Count = Long);
+            node c = Wrap (Count = 8);
+            output a.y as first; output b.y as second; output c.y as third;
+        }
+        graph Wrap (Count: int = 2) { node child = Inner (N = Count); output child.y; }
+        graph Inner (N: int = 3) { output stream y; process = Value (Size = N) : y; }
+    )YDSP", diagnostics, false);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    ASSERT_EQ (5u, program->ast->graphs.size());
+    ASSERT_EQ (2u, program->processors.size());
+    ASSERT_EQ (3u, program->graph.nodes.size());
+    const auto& nodes = program->graph.nodes;
+    EXPECT_EQ (4, nodes[0].processor->constants.front().second);
+    EXPECT_EQ (8, nodes[1].processor->constants.front().second);
+    EXPECT_EQ (nodes[1].processor, nodes[2].processor);
+}
+
+TEST (YdspSemanticAnalyzerTests, ForwardsGraphTypesToInlineProcessorsAndSharesEquivalentVariants)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        processor Source (T: type = float) { output stream T y; process { y = T (1); } }
+        graph Stage (Sample: type = float64) {
+            output stream Sample y;
+            process = Source (T = Sample) : y;
+        }
+        graph Main [[ main ]] {
+            node a = Stage;
+            node b = Stage (Sample = float);
+            node c = Stage (Sample = float32);
+            output a.y as wide; output b.y as left; output c.y as right;
+        }
+    )YDSP", diagnostics, false);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    EXPECT_EQ (3u, program->ast->graphs.size());
+    ASSERT_EQ (3u, program->graph.outputStreams.size());
+    EXPECT_EQ (YdspPrimitiveType::float64Type, program->graph.outputStreams[0]->type);
+    EXPECT_EQ (YdspPrimitiveType::float32Type, program->graph.outputStreams[1]->type);
+}
+
+TEST (YdspSemanticAnalyzerTests, KeepsGraphDefaultsSeparateFromRuntimeOverrides)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        processor Scale (N: int = 1) {
+            input parameter float gain = 1.0;
+            output stream y;
+            process { y = gain * float (N); }
+        }
+        graph Stage (N: int32 = 4) {
+            node s = Scale (N = N);
+            input s.gain; output s.y;
+        }
+        graph G [[ main ]] {
+            node a = Stage;
+            node b = Stage (N = 4, gain = 0.5);
+            output a.y as left; output b.y as right;
+        }
+    )YDSP", diagnostics, false);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    ASSERT_EQ (2u, program->ast->graphs.size());
+    ASSERT_EQ (2u, program->graph.nodes.size());
+    const auto& nodes = program->graph.nodes;
+    EXPECT_EQ (4, nodes[0].processor->constants.front().second);
+    EXPECT_EQ (nodes[0].processor, nodes[1].processor);
+    ASSERT_EQ (1u, nodes[1].paramDefaults.size());
+    EXPECT_EQ (0.5, nodes[1].paramDefaults[0].asDouble);
+}
+
+TEST (YdspSemanticAnalyzerTests, SpecializesStreamAndNodeWidthsBeforeExpansion)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        let Width = 1 + 1;
+        processor Pass { input stream x; output stream y; process { y = x; } }
+        graph Bank (N: int = 0) {
+            input stream x[N]; output stream y[N];
+            node p[N] = Pass;
+            connection { x -> p.x; p.y -> y; }
+        }
+        graph Main [[ main ]] {
+            input stream x[Width]; output stream y[Width], z[3];
+            node a = Bank (N = Width);
+            node b = Bank (N = 3);
+            connection { x -> a.x; a.y -> y; a.y[0] -> b.x; b.y -> z; }
+        }
+    )YDSP", diagnostics, false);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    EXPECT_EQ (5u, program->graph.nodes.size());
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidGraphWidthsAfterSpecialization)
+{
+    const auto reject = [] (String source, String diagnostic)
+    {
+        YdspDiagnostics diagnostics;
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.toString().contains (diagnostic)) << diagnostics.toString();
+    };
+    reject ("graph G { input stream x[Missing]; }", "Unknown program constant or graph parameter 'Missing'");
+    reject ("let K = 2.0; graph G { node p[K] = P; }", "integer program constant");
+    reject ("let K = 4294967298; graph G { input stream x[K]; }", "channel count");
+    reject ("let K = 2; processor P { input stream x[K]; output stream y; process { y = x; } } graph G { node p = P; input p.x; output p.y; }", "mono-only");
+    reject ("graph Bank (N: int = 2) { node p[N] = P; } graph G [[ main ]] { node b = Bank (N = 0); }", "node array size");
+    reject ("graph Bank (N: int = 2) { output stream y[N]; } graph G [[ main ]] { node b = Bank (N = 257); }", "channel count");
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidGraphRoutingIndices)
+{
+    const auto reject = [] (String source, String diagnostic)
+    {
+        YdspDiagnostics diagnostics;
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.toString().contains (diagnostic)) << diagnostics.toString();
+    };
+    reject ("graph G { input stream x[2]; output stream y; process = x[Missing] : y; }", "Unknown program constant or graph parameter 'Missing'");
+    reject ("graph G { input parameter int n; output p[n + 1].y; }", "Unknown program constant or graph parameter 'n'");
+    reject ("graph G { connection { x[1 + 0.0] -> y; } }", "integer");
+    reject ("graph G { connection { x -> p[1 == 1].y; } }", "integer");
+    reject ("graph G (I: int = 0) { connection { x[I - 1] -> y; } }", "between 0 and 255");
+    reject ("graph G (N: int = 2) { input stream x[1 / (N - 2)]; }", "division by zero");
+    reject ("graph G { node p[2 % 0] = P; }", "division by zero");
+    reject ("graph G { output p[(65536 * 65536) % 2].y; }", "overflow");
+    reject ("graph G { node p[128 * 2 + 1] = P; }", "between 1 and 256");
+    reject ("graph G (N: int = 2) { input stream x[N]; output stream y; process = x[N + 1] : y; }", "Stream channel index out of range");
+    reject ("let K = 1.0; graph G { output p[K].y; }", "integer program constant");
+    reject ("let K = -1; graph G { connection { x[K] -> y; } }", "between 0 and 255");
+    reject ("let K = 4294967296; graph G { connection { x -> p[K].y; } }", "between 0 and 255");
+    reject ("graph G (I: int = 2) { input stream x; output stream y[2]; connection { x -> y[I]; } }", "Stream channel index out of range");
+    reject ("let K = 2; graph G { input stream x[2]; output stream y; process = x[K] : y; }", "Stream channel index out of range");
+    reject ("processor P { output stream y; process { y = 1.0; } } "
+            "graph Bank (I: int = 0) { node p[2] = P; output p[I].y; output p[1].y as z; } "
+            "graph Main [[ main ]] { node a = Bank; node b = Bank (I = 2); }", "Node array index out of range");
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidGraphConstants)
+{
+    for (const auto* declaration : { "N: float = 1", "N: type = Unknown", "N: int", "N: int = -1",
+                                     "T: type = float, U: type = float", "T: type = float, T: int = 1",
+                                     "float: type = int", "K: type = float", "T: type",
+                                     "N: int = 1, N: int = 2", "blockSize: int = 1", "y: int = 1", "K: int = 1" })
+    {
+        SCOPED_TRACE (declaration);
+        YdspDiagnostics diagnostics;
+        const auto source = String ("let K = 4; graph G (") + declaration
+                          + ") { input stream x; output stream y; connection { x -> y; } }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.hasErrors());
+    }
+
+    for (const auto* argument : { "N = 2.5", "N = -1", "N = blockSize", "N = 2147483648", "N = 2, N = 3", "M = 1",
+                                  "T = 2", "T = Unknown", "T = float, T = float64", "T = N", "N = T" })
+    {
+        SCOPED_TRACE (argument);
+        YdspDiagnostics diagnostics;
+        const auto source = String ("graph Pass (N: int = 4, T: type = float) { input stream x; output stream y; connection { x -> y; } } "
+                                    "graph G (N: int = 1, T: type = float) [[ main ]] { node p = Pass (")
+                          + argument + "); input p.x; output p.y; }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.hasErrors());
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, ChecksGraphStreamTypesAfterSpecialization)
+{
+    YdspDiagnostics diagnostics;
+    EXPECT_EQ (nullptr, analyze (R"YDSP(
+        graph Pass (T: type = float) {
+            input stream T x; output stream T y;
+            connection { x -> y; }
+        }
+        graph Main [[ main ]] {
+            input stream x;
+            node p = Pass (T = float64);
+            output p.y;
+            connection { x -> p.x; }
+        }
+    )YDSP", diagnostics));
+    EXPECT_TRUE (diagnostics.toString().contains ("types must match")) << diagnostics.toString();
+}
+
+TEST (YdspSemanticAnalyzerTests, ChecksGraphCyclesBeforeSpecializing)
+{
+    YdspDiagnostics diagnostics;
+    EXPECT_EQ (nullptr, analyze ("graph A (N: int = 1) [[ main ]] { node b = B; } "
+                                 "graph B { node a = A (N = 2); }", diagnostics));
+    EXPECT_TRUE (diagnostics.toString().contains ("A -> B -> A")) << diagnostics.toString();
+}
+
+TEST (YdspSemanticAnalyzerTests, BoundsDistinctGraphSpecializations)
+{
+    String source = "graph Pass (N: int = 0) { input stream x; output stream y; connection { x -> y; } } graph G [[ main ]] { ";
+    for (int i = 0; i < 66; ++i)
+        source += "node p" + String (i) + " = Pass (N = " + String (i) + "); ";
+    source += "input p0.x; output p0.y; }";
+    YdspDiagnostics diagnostics;
+    EXPECT_EQ (nullptr, analyze (source, diagnostics));
+    EXPECT_TRUE (diagnostics.toString().contains ("64 additional graph specializations")) << diagnostics.toString();
+}
+
+TEST (YdspSemanticAnalyzerTests, SharesEquivalentTypeArgumentsAndResolvesStructFields)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        processor Hold (T: type = float) {
+            struct Cell { T value; }
+            state Cell cell;
+            input stream T in;
+            output stream T out;
+            process { out = cell.value; cell.value = in; }
+        }
+        graph G {
+            input stream x; output stream y;
+            process = x : Hold : Hold (T = float32) : Hold (T = float) : y;
+        }
+    )YDSP", diagnostics, false);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+    ASSERT_EQ (1u, program->processors.size());
+    EXPECT_EQ (3u, program->graph.nodes.size());
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidTypeParameters)
+{
+    for (const auto* declaration : { "T: type = unknown", "T: type = float, U: type = float", "T: type = float, T: int = 1",
+                                     "float: type = float", "sin: type = float", "out: type = float" })
+    {
+        SCOPED_TRACE (declaration);
+        YdspDiagnostics diagnostics;
+        const auto source = String ("processor P (") + declaration
+                          + ") { output stream out; process { out = 1.0; } } graph G { output stream y; process = P : y; }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.hasErrors());
+    }
+
+    for (const auto* argument : { "T = 1", "T = unknown", "T = float, T = float64", "T = float64" })
+    {
+        SCOPED_TRACE (argument);
+        YdspDiagnostics diagnostics;
+        const auto source = String ("processor P (T: type = float) { output stream T out; process { out = 1.0; } } "
+                                    "graph G { output stream y; node p = P (")
+                          + argument + "); connection { p.out -> y; } }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.hasErrors());
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidMultipleReturnsAndBindings)
+{
+    const auto check = [] (String body, String call)
+    {
+        SCOPED_TRACE ((body + call).toStdString());
+        YdspDiagnostics diagnostics;
+        const auto source = "func pair (x: float): (float, int) { " + body
+                          + " } processor P { output stream out; process { " + call
+                          + " } } graph G { output stream y; process = P : y; }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.hasErrors());
+    };
+    for (const auto* body : { "return (x, 1, 2);", "return (x, x);", "if (x > 0.0) { return (x, 1); }", "return x;" })
+        check (body, "let (a, b) = pair (1.0); out = a;");
+    for (const auto* call : { "out = pair (1.0);", "let (a, b) = sin (1.0); out = a;",
+                              "let (a, b, c) = pair (1.0); out = a;", "let (a, a) = pair (1.0); out = a;",
+                              "let (a, b) = pair (1.0); b = 1; out = a;" })
+        check ("return (x, 1);", call);
+}
+
+TEST (YdspSemanticAnalyzerTests, ChecksScalarReturnsAgainstTheDeclaredType)
+{
+    const auto check = [] (String function, StringRef expected)
+    {
+        SCOPED_TRACE (function.toStdString());
+        YdspDiagnostics diagnostics;
+        const auto source = function + " processor P { output stream out; process { out = 0.0; } } graph G { node p = P; output p.out; }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.toString().contains (expected)) << diagnostics.toString();
+    };
+    check ("func f (x: float): int { return x; }", "Cannot return a 'float32' value from a function of type 'int32'");
+    check ("func f (x: float): int { return 1.5; }", "Cannot return a 'float32' value from a function of type 'int32'");
+    check ("func f (x: float): bool { return 1; }", "Cannot return a 'int32' value from a function of type 'bool'");
+    check ("func f (x: float): float { if (x > 0.5) { return; } return x; }", "Expected a return value of type 'float32'");
+    check ("func f (x: float): float { if (x > 0.5) { return x; } }", "must return a value on every path");
+    check ("func f (x: float): float { let y = x; }", "must return a value on every path");
+}
+
+TEST (YdspSemanticAnalyzerTests, ABooleanMatchWithBothArmsReturnsOnEveryPath)
+{
+    for (const auto* arms : { "true => { return 1.0; }, false => { return 2.0; }",
+                              "false => { return 2.0; }, true => { return 1.0; }" })
+    {
+        SCOPED_TRACE (arms);
+        YdspDiagnostics diagnostics;
+        EXPECT_NE (nullptr, analyze (String (R"YDSP(
+            func pick (x: float): float { match (x > 0.5) { ARMS } }
+            processor P { output stream out; process { out = pick (0.0); } }
+            graph G { node p = P; output p.out; }
+        )YDSP").replace ("ARMS", arms), diagnostics)) << diagnostics.toString();
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsReturnOutsideFunctions)
+{
+    for (const auto* body : { "process { out = 0.0; return; }",
+                              "process { if (level > 0.5) { return; } out = 0.0; }",
+                              "init { return; } process { out = 0.0; }",
+                              "event midi (e: noteOn) { return; } process { out = 0.0; }" })
+    {
+        SCOPED_TRACE (body);
+        YdspDiagnostics diagnostics;
+        analyze (String (R"YDSP(
+            processor P { input event midi; output stream out; state float level; BODY }
+            graph G { node p = P; output p.out; }
+        )YDSP").replace ("BODY", body), diagnostics);
+        EXPECT_TRUE (diagnostics.toString().contains ("return is only allowed inside a function")) << diagnostics.toString();
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidProcessorSizes)
+{
+    for (const auto* argument : { "N = 2.5", "N = true", "N = blockSize", "N = 0", "N = -1", "N = 2, N = 3", "N = 1000001", "N = 2147483648", "K = 4" })
+    {
+        SCOPED_TRACE (argument);
+        YdspDiagnostics diagnostics;
+        const auto source = String ("processor P (N: int = 1) { state float a[N]; output stream out; process { out = a[0]; } } "
+                                    "graph G { output stream y; node p = P (")
+                          + argument + "); connection { p.out -> y; } }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.hasErrors());
+    }
+
+}
+
+TEST (YdspSemanticAnalyzerTests, BoundsDistinctProcessorSpecializations)
+{
+    String source = "processor P (N: int = 1) { output stream y; process { y = float (N); } } graph G { output stream y; ";
+    for (int i = 0; i < 66; ++i)
+        source += "node p" + String (i) + " = P (N = " + String (i) + "); ";
+    source += "connection { p0.y -> y; } }";
+    YdspDiagnostics diagnostics;
+    EXPECT_EQ (nullptr, analyze (source, diagnostics));
+    EXPECT_TRUE (diagnostics.toString().contains ("64 additional processor specializations")) << diagnostics.toString();
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidProcessorConstantDeclarations)
+{
+    for (const auto* declaration : { "N: float = 1", "N: int", "N: int = 1, N: int = 2", "blockSize: int = 1",
+                                     "out: int = 1", "level: int = 1", "K: int = 1" })
+    {
+        SCOPED_TRACE (declaration);
+        YdspDiagnostics diagnostics;
+        const auto source = String ("let K = 4; processor P (") + declaration
+                          + ") { output stream out; process { float level = 1.0; out = level; } } "
+                            "graph G { output stream y; node p = P; connection { p.out -> y; } }";
+        EXPECT_EQ (nullptr, analyze (source, diagnostics));
+        EXPECT_TRUE (diagnostics.hasErrors());
+    }
+
+    YdspDiagnostics diagnostics;
+    EXPECT_EQ (nullptr, analyze ("processor P (N: int = 1) { input stream x; output stream y; process { y = x @ N; } } "
+                                 "graph G { input stream x; output stream y; process = x : P (N = 65537) : y; }", diagnostics));
+    EXPECT_TRUE (diagnostics.toString().contains ("65536")) << diagnostics.toString();
+}
+
+TEST (YdspSemanticAnalyzerTests, InfersGenericHelpersAtBothPrecisions)
+{
+    YdspDiagnostics diagnostics;
+    auto program = analyze (R"YDSP(
+        func twice<T> (x: T): T { T scale = T (2); return x * scale; }
+        func twice (x: int): int { return x + x; }
+        processor P {
+            input stream x;
+            output stream y;
+            func pair<Sample> (a: Sample, b: Sample): (Sample, Sample) { return (twice (a), a + b); }
+            process {
+                let (a, b) = pair (x, x);
+                let (c, d) = pair (float64 (x), float64 (a));
+                y = a + b + float (c + d) + float (twice (1));
+            }
+        }
+        graph G { input stream x; output stream y; process = x : P : y; }
+    )YDSP", diagnostics);
+    ASSERT_NE (nullptr, program) << diagnostics.toString();
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidOverloadsAndCyclesBySignature)
+{
+    const auto check = [] (String functions, String call, String expected)
+    {
+        YdspDiagnostics diagnostics;
+        auto program = analyze (functions + " processor P { output stream out; process { out = " + call
+                                    + "; } } graph G { output stream y; node p = P; connection { p.out -> y; } }",
+                                diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors());
+        EXPECT_TRUE (diagnostics.toString().contains (expected)) << diagnostics.toString();
+    };
+    check ("func f (x: float): float { return x; } func f (y: float): int { return 1; }", "f (1.0)", "Duplicate function");
+    check ("func f<T> (x: T): T { return x; } func f (x: float): float { return x; }", "f (1.0)", "Duplicate function");
+    check ("func f<T> (x: float): T { return T (x); }", "f (1.0)", "Cannot infer");
+    check ("func f<float> (x: float): float { return x; }", "f (1.0)", "cannot shadow");
+    check ("func f<T> (x: T, y: T): T { return x + y; }", "f (float (1), float64 (2))", "No matching overload");
+    check ("func f<T> (x: T): T { return x; }", "f (1)", "No matching overload");
+    check ("func f (x: int, y: float): float { return y; } func f (x: float, y: int): float { return x; }",
+           "f (1, 2)", "Ambiguous");
+    check ("func f (x: int): float { return 1.0; } func f (x: float): float { return x; }", "f (true)", "No matching overload");
+    check ("func f (x: int): float { return f (float (x)); } func f (x: float): float { return f (int (x)); }",
+           "f (1)", "Mutual recursion");
+}
+
 TEST (YdspSemanticAnalyzerTests, RejectsMutuallyRecursiveTopLevelFunctions)
 {
     YdspDiagnostics diagnostics;
@@ -835,6 +1574,25 @@ TEST (YdspSemanticAnalyzerTests, RejectsMutuallyRecursiveTopLevelFunctions)
             sawMutual = true;
 
     EXPECT_TRUE (sawMutual) << diagnostics.toString();
+}
+
+TEST (YdspSemanticAnalyzerTests, BoundsTheInstructionsOfAnInlinedKernel)
+{
+    // Each function calls the one before it twice.
+    String source = "func f0 (x: float): float { return x * 0.5; } ";
+    for (int i = 1; i < 16; ++i)
+    {
+        const auto callee = "f" + String (i - 1);
+        source += "func f" + String (i) + " (x: float): float { return " + callee + " (x) + " + callee + " (x * 0.5); } ";
+    }
+    source += "processor P { input stream in; output stream out; process { out = f15 (in); } } "
+              "graph G { node p = P; input p.in; output p.out; }";
+
+    YdspCompiler compiler;
+    EXPECT_FALSE (compiler.compile (source).wasOk());
+    const auto& diagnostics = compiler.getDiagnostics();
+    EXPECT_EQ (1, diagnostics.getCount()) << diagnostics.toString();
+    EXPECT_TRUE (diagnostics.toString().contains ("maximum of 65536 instructions")) << diagnostics.toString();
 }
 
 TEST (YdspSemanticAnalyzerTests, RejectsAFunctionArgumentWhoseTypeDoesNotFit)
@@ -1333,6 +2091,104 @@ TEST (YdspSemanticAnalyzerTests, RejectsStreamAccessInInit)
     EXPECT_TRUE (found);
 }
 
+TEST (YdspSemanticAnalyzerTests, RejectsIndexedStreamAccessInBlockInit)
+{
+    for (const auto* access : { "gain = in[0];", "gain = out[0];", "out[0] = gain;" })
+    {
+        YdspDiagnostics diagnostics;
+        const auto source = String (R"YDSP(
+            processor P {
+                input stream in;
+                output stream out;
+                state float gain;
+                init { ACCESS }
+                process block { out[0] = in[0]; }
+            }
+            graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+        )YDSP").replace ("ACCESS", access);
+        analyze (source, diagnostics);
+        EXPECT_TRUE (diagnostics.toString().contains ("during init")) << access << diagnostics.toString();
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsTransitiveStreamAccessDuringInit)
+{
+    for (const auto* access : { "gain = in;", "out = gain;" })
+    {
+        YdspDiagnostics diagnostics;
+        const auto source = String (R"YDSP(
+            processor P {
+                input stream in;
+                output stream out;
+                state float gain;
+                func outer (): float { return inner(); }
+                func inner (): float { ACCESS return gain; }
+                init { gain = outer(); }
+                process { out = in; }
+            }
+            graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+        )YDSP").replace ("ACCESS", access);
+        analyze (source, diagnostics);
+        EXPECT_TRUE (diagnostics.toString().contains ("during init")) << access << diagnostics.toString();
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsIndexedStreamHelpersInInitAndEventHandlers)
+{
+    for (const auto* access : { "gain = in[0];", "gain = out[0];", "out[0] = gain;" })
+    {
+        YdspDiagnostics diagnostics;
+        const auto source = String (R"YDSP(
+            processor P {
+                input stream in;
+                output stream out;
+                input event midi;
+                state float gain;
+                func outer (): float { return inner(); }
+                func inner (): float { ACCESS return gain; }
+                init { gain = outer(); }
+                event midi (e: noteOn) { gain = outer(); }
+                process block { out[0] = in[0]; }
+            }
+            graph G { input event midi; input stream x; output stream y; node p = P; connection { midi -> p.midi; x -> p.in; p.out -> y; } }
+        )YDSP").replace ("ACCESS", access);
+        analyze (source, diagnostics);
+        EXPECT_TRUE (diagnostics.toString().contains ("during init")) << access << diagnostics.toString();
+        EXPECT_TRUE (diagnostics.toString().contains ("inside event handlers")) << access << diagnostics.toString();
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, AllowsStreamHelpersOutsideInitAndShadowedParametersInInit)
+{
+    YdspDiagnostics diagnostics;
+    auto analyzed = analyze (R"YDSP(
+        processor P {
+            input stream in;
+            output stream out;
+            state float gain;
+            func f (in: float): float { return in; }
+            func f (i: int): float { return in; }
+            init { gain = f (1.0); }
+            process { out = f (0) * gain; }
+        }
+        graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }
+    )YDSP", diagnostics);
+    ASSERT_NE (nullptr, analyzed) << diagnostics.toString();
+}
+
+TEST (YdspSemanticAnalyzerTests, SampleIntrinsicsRequireInt32Indices)
+{
+    for (const auto* call : { "readSample (0.5, 0)", "readSample (0, 0.5)", "readSample (0, 0, 0.5)",
+                              "sampleFrames (true)", "sampleChannels (true)", "sampleSourceRate (2147483648)" })
+    {
+        YdspDiagnostics diagnostics;
+        analyze (String ("processor P { output stream out; process { let x = ") + call
+                     + "; out = 0; } } graph G { node p = P; output p.out; }",
+                 diagnostics);
+        EXPECT_TRUE (diagnostics.toString().contains ("requires int32 indices")) << call << diagnostics.toString();
+    }
+}
+
 TEST (YdspSemanticAnalyzerTests, RejectsDelayPrimitiveInInit)
 {
     YdspDiagnostics diagnostics;
@@ -1574,6 +2430,28 @@ TEST (YdspSemanticAnalyzerTests, AnalyzesEventDrivenProcessor)
     ASSERT_EQ (1u, analyzed->graph.nodes.size());
     EXPECT_EQ (4, analyzed->graph.nodes[0].voiceCount);
     EXPECT_TRUE (analyzed->graph.nodes[0].isEventDriven);
+}
+
+TEST (YdspSemanticAnalyzerTests, CompilesStructStateAccessInEventHandlers)
+{
+    YdspCompiler compiler;
+    auto result = compiler.compile (R"YDSP(
+        processor P {
+            input event midi;
+            output stream out;
+            struct Voice { float level; float history[2]; }
+            state Voice current;
+            state Voice voices[2];
+            event midi (e: noteOn) {
+                current.level = e.velocity;
+                voices[1].history[0] = current.level;
+            }
+            event midi (e: noteOff) { current.level = voices[1].history[0]; }
+            process { out = current.level; }
+        }
+        graph G { input event midi; output stream y; node p = P; connection { midi -> p.midi; p.out -> y; } }
+    )YDSP");
+    EXPECT_TRUE (result.wasOk()) << compiler.getDiagnostics().toString();
 }
 
 TEST (YdspSemanticAnalyzerTests, ResolvesEventFieldsToFloat32)
@@ -2135,6 +3013,42 @@ TEST (YdspSemanticAnalyzerTests, RejectsSmoothInBlockModeBody)
     EXPECT_TRUE (found) << diagnostics.toString();
 }
 
+TEST (YdspSemanticAnalyzerTests, RejectsHiddenStateThroughFunctionsWhereDirectUseIsRejected)
+{
+    const auto analyzeWith = [] (StringRef primitive, StringRef body, YdspDiagnostics& diagnostics)
+    {
+        return analyze (String (R"YDSP(
+            func inner (x: float): float { return PRIMITIVE; }
+            processor P {
+                output stream out;
+                state float level;
+                func outer (x: float): float { return inner (x); }
+                BODY
+            }
+            graph G { node p = P; output p.out; }
+        )YDSP").replace ("PRIMITIVE", primitive).replace ("BODY", body), diagnostics);
+    };
+
+    for (const auto* primitive : { "x'", "x @ 4", "mem (x)", "smooth (x, 0.01)" })
+    {
+        SCOPED_TRACE (primitive);
+        YdspDiagnostics accepted;
+        EXPECT_NE (nullptr, analyzeWith (primitive, "process { out = outer (0.5); }", accepted)) << accepted.toString();
+
+        for (const auto* body : { "init { level = outer (0.5); } process { out = level; }",
+                                  "input event midi; event midi (e: noteOn) { level = outer (e.velocity); } process { out = level; }",
+                                  "process { for i in 0..4 { level = outer (0.5); } out = level; }",
+                                  "func looped (): float { for i in 0..4 { level = outer (0.5); } return level; } process { out = looped(); }",
+                                  "process block { out[0] = outer (0.5); }" })
+        {
+            SCOPED_TRACE (body);
+            YdspDiagnostics rejected;
+            EXPECT_EQ (nullptr, analyzeWith (primitive, body, rejected));
+            EXPECT_TRUE (rejected.toString().contains ("uses hidden state")) << rejected.toString();
+        }
+    }
+}
+
 TEST (YdspSemanticAnalyzerTests, FixedArityDiagnosticNamesSingleArgumentOnce)
 {
     YdspDiagnostics diagnostics;
@@ -2448,6 +3362,30 @@ TEST (YdspSemanticAnalyzerTests, RejectsNonConstantLoopBoundInEventHandler)
     EXPECT_TRUE (found);
 }
 
+TEST (YdspSemanticAnalyzerTests, RejectsBlockSizeLoopsThroughFunctionsInEventHandlers)
+{
+    YdspDiagnostics diagnostics;
+
+    analyze (R"YDSP(
+        processor P {
+            input event midi;
+            output stream out;
+            state float table[64];
+            func clear (): float {
+                for i in 0..blockSize { table[wrapIndex (i, 64)] = 0.0; }
+                return 0.0;
+            }
+            func restart (): float { return clear(); }
+            event midi (e: noteOn) { table[0] = restart(); }
+            process { out = table[0]; }
+        }
+        graph G { input event midi; output stream y; node p = P; connection { midi -> p.midi; p.out -> y; } }
+    )YDSP",
+             diagnostics);
+
+    EXPECT_TRUE (diagnostics.toString().contains ("Function 'restart' loops over blockSize")) << diagnostics.toString();
+}
+
 TEST (YdspSemanticAnalyzerTests, AcceptsConstantLoopInEventHandler)
 {
     YdspDiagnostics diagnostics;
@@ -2502,11 +3440,11 @@ TEST (YdspSemanticAnalyzerTests, RejectsVoiceBankOnNonEventProcessor)
     EXPECT_TRUE (found);
 }
 
-TEST (YdspSemanticAnalyzerTests, RejectsVoiceBankWithOversampling)
+TEST (YdspSemanticAnalyzerTests, OversampledVoiceBankHasOneConverterLatencyOnThePath)
 {
     YdspDiagnostics diagnostics;
 
-    analyze (R"YDSP(
+    auto analyzed = analyze (R"YDSP(
         processor Voice {
             output stream out;
             input event midi;
@@ -2514,19 +3452,17 @@ TEST (YdspSemanticAnalyzerTests, RejectsVoiceBankWithOversampling)
             process { out = 0; }
         }
         graph G {
+            input event midi;
             output stream y;
             node v = Voice[4] * 2;
-            connection { v.out -> y; }
+            connection { midi -> v.midi; v.out -> y; }
         }
     )YDSP",
-             diagnostics);
+                             diagnostics);
 
-    bool found = false;
-    for (int i = 0; i < diagnostics.getCount(); ++i)
-        if (diagnostics.getItem (i).message.contains ("An event-driven node cannot use oversampling/undersampling"))
-            found = true;
-
-    EXPECT_TRUE (found);
+    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    ASSERT_NE (nullptr, analyzed);
+    EXPECT_EQ (ydspOversamplerSincRadius, analyzed->graph.latencySamples);
 }
 
 TEST (YdspSemanticAnalyzerTests, RejectsZeroVoiceCount)
@@ -3398,6 +4334,13 @@ TEST (YdspSemanticAnalyzerTests, LeavesVoiceActivityUnsetWithoutTheAnnotation)
     EXPECT_EQ (nullptr, analyzed->processors[0].activityState);
 }
 
+TEST (YdspSemanticAnalyzerTests, RejectsPersistentVoiceActivity)
+{
+    YdspDiagnostics diagnostics;
+    analyze (voiceActivitySource ("state int active [[ role: voiceActivity, role: persistent ]];"), diagnostics);
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "no other role"));
+}
+
 TEST (YdspSemanticAnalyzerTests, RejectsUnknownStateRole)
 {
     YdspDiagnostics diagnostics;
@@ -3517,6 +4460,28 @@ TEST (YdspSemanticAnalyzerTests, AcceptsUndersamplingOnANode)
     EXPECT_EQ (ydspOversamplerLatencySamples * 2 + 1, analyzed->graph.latencySamples);
 }
 
+TEST (YdspSemanticAnalyzerTests, InputOnlyRateChangesCountOnlyTheInputFilter)
+{
+    YdspDiagnostics diagnostics;
+    auto analyzed = analyze (R"YDSP(
+        processor Meter { input stream in; output parameter float level; process { level = in; } }
+        graph G {
+            input stream x;
+            output stream y;
+            node fast = Meter * 4;
+            node slow = Meter / 4;
+            connection { x -> fast.in; x -> slow.in; x -> y; }
+        }
+    )YDSP", diagnostics);
+
+    ASSERT_FALSE (diagnostics.hasErrors()) << diagnostics.toString();
+    ASSERT_NE (nullptr, analyzed);
+    ASSERT_EQ (2u, analyzed->graph.nodes.size());
+    EXPECT_EQ (ydspOversamplerSincRadius, analyzed->graph.nodes[0].latencySamples);
+    EXPECT_EQ (ydspOversamplerSincRadius * 4 + 3, analyzed->graph.nodes[1].latencySamples);
+    EXPECT_EQ (0, analyzed->graph.latencySamples);
+}
+
 TEST (YdspSemanticAnalyzerTests, RejectsUndersamplingOnANonFloat32Stream)
 {
     YdspDiagnostics diagnostics;
@@ -3565,7 +4530,7 @@ TEST (YdspSemanticAnalyzerTests, AcceptsOversamplingOnFloat32Streams)
 //==============================================================================
 // Feedback cycles
 
-TEST (YdspSemanticAnalyzerTests, RejectsAFeedbackCycleWithoutOfferingADelayAsTheFix)
+TEST (YdspSemanticAnalyzerTests, RejectsZeroDelayFeedback)
 {
     YdspDiagnostics diagnostics;
 
@@ -3583,8 +4548,7 @@ TEST (YdspSemanticAnalyzerTests, RejectsAFeedbackCycleWithoutOfferingADelayAsThe
              diagnostics);
 
     EXPECT_TRUE (diagnostics.hasErrors());
-    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "feedback cycle, which is not supported in this version"));
-    EXPECT_FALSE (anyDiagnosticContains (diagnostics, "cycle without a delay"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "zero-delay feedback cycle"));
 }
 
 //==============================================================================
@@ -3618,11 +4582,11 @@ TEST (YdspSemanticAnalyzerTests, RejectsSequencingIntoAGraphInputStream)
     EXPECT_TRUE (anyDiagnosticContains (diagnostics, "right side of ':' has no input to connect to"));
 }
 
-TEST (YdspSemanticAnalyzerTests, RejectsIdentityMixedWithAProcessorInsideParallel)
+TEST (YdspSemanticAnalyzerTests, ParallelIdentityBecomesADirectWire)
 {
     YdspDiagnostics diagnostics;
 
-    analyze (R"YDSP(
+    auto analyzed = analyze (R"YDSP(
         processor Gain { input stream in; output stream out; process { out = in * 2; } }
         graph G {
             input stream a;
@@ -3632,13 +4596,14 @@ TEST (YdspSemanticAnalyzerTests, RejectsIdentityMixedWithAProcessorInsideParalle
             process = (a , b) : (_ , Gain) : (c , d);
         }
     )YDSP",
-             diagnostics);
+                             diagnostics);
 
-    EXPECT_TRUE (diagnostics.hasErrors());
-    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "'_' cannot be combined with another operand inside ','"));
+    ASSERT_NE (nullptr, analyzed) << diagnostics.toString();
+    EXPECT_EQ (1u, analyzed->graph.nodes.size());
+    EXPECT_EQ (3u, analyzed->graph.edges.size());
 }
 
-TEST (YdspSemanticAnalyzerTests, RejectsIdentityOnEitherSideOfParallel)
+TEST (YdspSemanticAnalyzerTests, RejectsDanglingParallelIdentity)
 {
     YdspDiagnostics diagnostics;
 
@@ -3646,16 +4611,14 @@ TEST (YdspSemanticAnalyzerTests, RejectsIdentityOnEitherSideOfParallel)
         processor Gain { input stream in; output stream out; process { out = in * 2; } }
         graph G {
             input stream a;
-            input stream b;
             output stream c;
-            output stream d;
-            process = (a , b) : (Gain , _) : (c , d);
+            process = (a : Gain : c) , _;
         }
     )YDSP",
              diagnostics);
 
     EXPECT_TRUE (diagnostics.hasErrors());
-    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "'_' cannot be combined with another operand inside ','"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "Unconnected identity"));
 }
 
 TEST (YdspSemanticAnalyzerTests, StillAcceptsIdentityOnBothSidesOfParallel)
@@ -4143,6 +5106,47 @@ TEST (YdspSemanticAnalyzerTests, SequentialCompositionStillRequiresEqualArities)
 //==============================================================================
 // output event endpoints and the emit statement
 
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidCustomEventLayouts)
+{
+    for (const auto* declaration : { "event Pulse {}",
+                                     "event Pulse { int n; bool n; }",
+                                     "event Pulse { int n[2]; }",
+                                     "event Pulse { float64 n; }",
+                                     "event Pulse { int a; int b; int c; int d; }",
+                                     "event noteOn { int n; }",
+                                     "event A { int n; } event A { int n; }",
+                                     "event A { int n; } event B { int n; } event C { int n; } event D { int n; } event E { int n; }" })
+    {
+        YdspDiagnostics diagnostics;
+        analyze (String (declaration) + " graph G { input stream x; output stream y; connection { x -> y; } }", diagnostics);
+        EXPECT_TRUE (diagnostics.hasErrors()) << declaration;
+    }
+}
+
+TEST (YdspSemanticAnalyzerTests, ChecksCustomEventFieldsAtBothEnds)
+{
+    YdspDiagnostics diagnostics;
+    analyze (R"YDSP(
+        event Pulse { int step; bool gate; }
+        processor P {
+            input event bus;
+            output event next;
+            state int count;
+            event bus (e: Pulse) { count = e.pitch; }
+            process {
+                emit Pulse (step: 3, step: 4) -> next;
+                emit Pulse (step: true, gate: false, other: 0) -> next;
+            }
+        }
+        graph G { input stream x; output stream y; connection { x -> y; } }
+    )YDSP", diagnostics);
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "requires field 'gate' exactly once"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "requires field 'step' exactly once"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "for emit field 'step'"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "has no field 'other'"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "has no field 'pitch'"));
+}
+
 TEST (YdspSemanticAnalyzerTests, AcceptsOutputEventDeclarationMatchingShapeName)
 {
     YdspDiagnostics diagnostics;
@@ -4254,6 +5258,23 @@ TEST (YdspSemanticAnalyzerTests, RejectsEmitWithUnknownField)
 
     EXPECT_TRUE (diagnostics.hasErrors());
     EXPECT_TRUE (anyDiagnosticContains (diagnostics, "has no field 'bogus'"));
+}
+
+TEST (YdspSemanticAnalyzerTests, RejectsInvalidDelayAndUnknownCancellationTarget)
+{
+    YdspDiagnostics diagnostics;
+    analyze (R"YDSP(
+        processor P {
+            output event notes;
+            process {
+                emit noteOn (pitch: 60, velocity: 0.8) -> notes after true;
+                cancel nope;
+            }
+        }
+        graph G { input stream x; output stream y; connection { x -> y; } }
+    )YDSP", diagnostics);
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "Emit delay must be int32"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "Unknown emit target 'nope'"));
 }
 
 TEST (YdspSemanticAnalyzerTests, RejectsEmitToUnknownTarget)
@@ -4569,7 +5590,7 @@ TEST (YdspSemanticAnalyzerTests, RejectsAPureEventFeedbackCycle)
              diagnostics);
 
     EXPECT_TRUE (diagnostics.hasErrors());
-    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "feedback cycle, which is not supported in this version"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "feedback cycle through an event connection"));
 }
 
 TEST (YdspSemanticAnalyzerTests, RejectsAMixedAudioAndEventFeedbackCycle)
@@ -4589,7 +5610,7 @@ TEST (YdspSemanticAnalyzerTests, RejectsAMixedAudioAndEventFeedbackCycle)
              diagnostics);
 
     EXPECT_TRUE (diagnostics.hasErrors());
-    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "feedback cycle, which is not supported in this version"));
+    EXPECT_TRUE (anyDiagnosticContains (diagnostics, "feedback cycle through an event connection"));
 }
 
 TEST (YdspSemanticAnalyzerTests, TopoSortsAnAcyclicEventOnlyGraphWithNoAudio)

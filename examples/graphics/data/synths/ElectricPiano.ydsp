@@ -176,7 +176,7 @@ processor Tremolo {
     output stream outL, outR;
 
     input parameter float vibratoRate = 4.0;
-    input parameter float vibratoDepth = 0.5 [[ smoothing: 0.02 ]];
+    input parameter float vibratoDepth = 0.25 [[ smoothing: 0.02 ]];
 
     state float phase;
     state float direction = 1.0;
@@ -210,7 +210,7 @@ graph ElectricPiano {
     input parameter float keyScaling = 50.0 [[ name: "Key Scaling", min: 0.0, max: 100.0 ]];
     input parameter float releaseRate = 40.0 [[ name: "Release", min: 0.0, max: 100.0 ]];
     input parameter float vibratoRate [[ name: "Vibrato Rate", min: 0.5, max: 12.0, init: 4 ]];
-    input parameter float vibratoDepth = 0.5 [[ name: "Vibrato Depth", min: 0.0, max: 1.0 ]];
+    input parameter float vibratoDepth = 0.25 [[ name: "Vibrato Depth", min: 0.0, max: 1.0 ]];
 
     node voices = EPVoice[16] [[ mode: poly, stealing: oldest ]];
     node trem = Tremolo;

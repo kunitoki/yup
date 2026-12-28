@@ -35,6 +35,7 @@ enum class YdspSymbolKind
     outputParameter,  // meter (kernel-written, host-read)
     stateScalar,      // a single-value state variable
     stateArray,       // an array-valued state variable
+    arrayView,        // read-only function parameter bound to a state array
     builtinConstant,  // a built-in constant value
     eventParam        // the handler-bound event value (e.pitch / e.velocity)
 };
@@ -45,8 +46,10 @@ struct YdspSymbolInfo
     YdspSymbolKind kind = YdspSymbolKind::local;
     YdspValueType type = YdspValueType::float32Type;
     int index = -1;       // index into the owning endpoint/state list
-    bool isArray = false; // true for state arrays and block-mode stream arrays
+    bool isArray = false; // state arrays, views and block-mode stream arrays
     bool isLet = false;   // locals only
+    const YdspStructDecl* structType = nullptr;
+    int vectorWidth = 0;
 };
 
 //==============================================================================
@@ -76,6 +79,12 @@ struct YdspAnalyzedFunc
     const YdspFuncDecl* decl = nullptr;
     YdspPrimitiveType returnType = YdspPrimitiveType::float32Type;
     bool hasReturnType = false;
+
+    // Each one includes the functions it calls.
+    bool accessesStreams = false;
+    bool usesHiddenState = false; // mem, ', @ or smooth
+    bool loopsOverBlock = false;  // a loop bounded by blockSize
+    bool hasSideEffects = false;  // assigns a non-local, emits or cancels events
 };
 
 /** Returns true when `name` is a built-in YDSP intrinsic (abs, sin, ...).
@@ -86,28 +95,6 @@ struct YdspAnalyzedFunc
     shadow, so the two share one list instead of mirroring each other.
 */
 bool isIntrinsicName (StringRef name) noexcept;
-
-/** The language's function shadowing rule, shared by semantic analysis and IR
-    lowering so the two can never disagree: a processor-local function shadows
-    a program-level (library) function of the same name. Returns nullptr when
-    neither scope defines a function named `name`. A null scope is simply
-    empty, so callers with no processor context can pass nullptr. */
-inline const YdspAnalyzedFunc* findFunctionInScope (StringRef name,
-                                                    const std::vector<YdspAnalyzedFunc>* processorFunctions,
-                                                    const std::vector<YdspAnalyzedFunc>* programFunctions) noexcept
-{
-    if (processorFunctions != nullptr)
-        for (const auto& func : *processorFunctions)
-            if (func.decl->name == name)
-                return &func;
-
-    if (programFunctions != nullptr)
-        for (const auto& func : *programFunctions)
-            if (func.decl->name == name)
-                return &func;
-
-    return nullptr;
-}
 
 //==============================================================================
 /** One payload field of an event shape: the name a handler reads after `e.`,
@@ -125,10 +112,10 @@ struct YdspEventShapeDesc
 {
     YdspEventShape shape = YdspEventShape::noteOn;
     const char* name = nullptr;
-    std::array<YdspEventFieldDesc, 5> fields {};
+    std::array<YdspEventFieldDesc, 6> fields {};
 };
 
-/** Every processor-scope event shape with its legal payload fields.
+/** Every built-in processor-scope event shape with its legal payload fields.
 
     This is the single source of truth shared by the parser-facing whitelist,
     the semantic analyzer (which resolves `e.<field>`), the IR builder (which
@@ -137,36 +124,42 @@ struct YdspEventShapeDesc
 
     All floats are normalized to [0, 1] except `.pitch` (MIDI note scale) and
     `.bendSemitones` (signed semitones). `.isLegato` reads bit 0 of the flags
-    word, so it is declared as a bool over the `flags` offset.
+    word, so it is declared as a bool over the `flags` offset. Note shapes
+    use the controller/program index slot for their note identity.
 */
-inline constexpr std::array<YdspEventShapeDesc, numProcessorEventShapes> ydspEventShapes { {
+inline constexpr std::array<YdspEventShapeDesc, numBuiltinEventShapes> ydspEventShapes { {
     { YdspEventShape::noteOn,
       "noteOn",
       { { { "pitch", static_cast<int> (offsetof (YdspEventContext, pitch)), YdspValueType::float32Type },
           { "velocity", static_cast<int> (offsetof (YdspEventContext, velocity)), YdspValueType::float32Type },
           { "bendSemitones", static_cast<int> (offsetof (YdspEventContext, bend)), YdspValueType::float32Type },
           { "isLegato", static_cast<int> (offsetof (YdspEventContext, flags)), YdspValueType::boolType },
+          { "noteId", static_cast<int> (offsetof (YdspEventContext, index)), YdspValueType::int32Type },
           { "channel", static_cast<int> (offsetof (YdspEventContext, channel)), YdspValueType::int32Type } } } },
 
     { YdspEventShape::noteOff,
       "noteOff",
       { { { "pitch", static_cast<int> (offsetof (YdspEventContext, pitch)), YdspValueType::float32Type },
           { "velocity", static_cast<int> (offsetof (YdspEventContext, velocity)), YdspValueType::float32Type },
+          { "noteId", static_cast<int> (offsetof (YdspEventContext, index)), YdspValueType::int32Type },
           { "channel", static_cast<int> (offsetof (YdspEventContext, channel)), YdspValueType::int32Type } } } },
 
     { YdspEventShape::pitchBend,
       "pitchBend",
       { { { "bendSemitones", static_cast<int> (offsetof (YdspEventContext, bend)), YdspValueType::float32Type },
+          { "noteId", static_cast<int> (offsetof (YdspEventContext, index)), YdspValueType::int32Type },
           { "channel", static_cast<int> (offsetof (YdspEventContext, channel)), YdspValueType::int32Type } } } },
 
     { YdspEventShape::pressure,
       "pressure",
       { { { "pressure", static_cast<int> (offsetof (YdspEventContext, pressure)), YdspValueType::float32Type },
+          { "noteId", static_cast<int> (offsetof (YdspEventContext, index)), YdspValueType::int32Type },
           { "channel", static_cast<int> (offsetof (YdspEventContext, channel)), YdspValueType::int32Type } } } },
 
     { YdspEventShape::slide,
       "slide",
       { { { "slide", static_cast<int> (offsetof (YdspEventContext, slide)), YdspValueType::float32Type },
+          { "noteId", static_cast<int> (offsetof (YdspEventContext, index)), YdspValueType::int32Type },
           { "channel", static_cast<int> (offsetof (YdspEventContext, channel)), YdspValueType::int32Type } } } },
 
     { YdspEventShape::controlChange,
@@ -179,24 +172,47 @@ inline constexpr std::array<YdspEventShapeDesc, numProcessorEventShapes> ydspEve
       "programChange",
       { { { "program", static_cast<int> (offsetof (YdspEventContext, index)), YdspValueType::int32Type },
           { "channel", static_cast<int> (offsetof (YdspEventContext, channel)), YdspValueType::int32Type } } } },
+
+    { YdspEventShape::sysEx,
+      "sysEx",
+      { { { "size", static_cast<int> (offsetof (YdspEventContext, index)), YdspValueType::int32Type },
+          { "word0", static_cast<int> (offsetof (YdspEventContext, pitch)), YdspValueType::int32Type },
+          { "word1", static_cast<int> (offsetof (YdspEventContext, velocity)), YdspValueType::int32Type },
+          { "word2", static_cast<int> (offsetof (YdspEventContext, pressure)), YdspValueType::int32Type },
+          { "word3", static_cast<int> (offsetof (YdspEventContext, slide)), YdspValueType::int32Type } } } },
+
+    { YdspEventShape::ump,
+      "ump",
+      { { { "word0", static_cast<int> (offsetof (YdspEventContext, pitch)), YdspValueType::int32Type },
+          { "word1", static_cast<int> (offsetof (YdspEventContext, velocity)), YdspValueType::int32Type },
+          { "word2", static_cast<int> (offsetof (YdspEventContext, pressure)), YdspValueType::int32Type },
+          { "word3", static_cast<int> (offsetof (YdspEventContext, slide)), YdspValueType::int32Type } } } },
 } };
 
 /** Returns the descriptor of the named processor-scope shape, or nullptr. */
-inline const YdspEventShapeDesc* findEventShape (StringRef name) noexcept
+inline const YdspEventShapeDesc* findEventShape (StringRef name, Span<const YdspEventShapeDesc> custom = {}) noexcept
 {
     for (const auto& shape : ydspEventShapes)
+        if (name == StringRef (shape.name))
+            return &shape;
+
+    for (const auto& shape : custom)
         if (name == StringRef (shape.name))
             return &shape;
 
     return nullptr;
 }
 
-/** Returns the descriptor of a processor-scope shape, or nullptr for `midi`. */
-inline const YdspEventShapeDesc* findEventShape (YdspEventShape shape) noexcept
+/** Returns a payload descriptor, or nullptr for `midi` or an unknown tag. */
+inline const YdspEventShapeDesc* findEventShape (YdspEventShape shape, Span<const YdspEventShapeDesc> custom = {}) noexcept
 {
     const auto index = eventShapeIndex (shape);
 
-    return index < 0 ? nullptr : &ydspEventShapes[static_cast<size_t> (index)];
+    if (index < numBuiltinEventShapes)
+        return index < 0 ? nullptr : &ydspEventShapes[static_cast<size_t> (index)];
+
+    const auto slot = static_cast<size_t> (index - numBuiltinEventShapes);
+    return slot < custom.size() ? &custom[slot] : nullptr;
 }
 
 /** Returns the named payload field of a shape, or nullptr when it has none. */
@@ -209,7 +225,7 @@ inline const YdspEventFieldDesc* findEventField (const YdspEventShapeDesc& shape
     return nullptr;
 }
 
-/** Returns "'pitch', 'velocity', 'bendSemitones', 'isLegato', 'channel'" - a shape's legal fields, for diagnostics. */
+/** Returns a shape's legal fields for diagnostics. */
 inline String eventShapeFieldList (const YdspEventShapeDesc& shape)
 {
     StringArray names;
@@ -222,11 +238,14 @@ inline String eventShapeFieldList (const YdspEventShapeDesc& shape)
 }
 
 /** Returns "'noteOn', 'noteOff', ..." - every processor-scope shape, for diagnostics. */
-inline String eventShapeNameList()
+inline String eventShapeNameList (Span<const YdspEventShapeDesc> custom = {})
 {
     StringArray names;
 
     for (const auto& shape : ydspEventShapes)
+        names.add (String (shape.name).quoted ('\''));
+
+    for (const auto& shape : custom)
         names.add (String (shape.name).quoted ('\''));
 
     return names.joinIntoString (", ");
@@ -254,6 +273,16 @@ struct YdspAnalyzedProcessor
     std::vector<const YdspEndpointDecl*> outputEvents;  // event endpoints (noteOn/noteOff)
     std::vector<const YdspStateDecl*> states;           // state variables
 
+    /** Dotted scalar paths in declaration order, only for nested value structs. */
+    std::unordered_map<String, std::vector<YdspStructField>> nestedFields;
+
+    /** Returns the slots used for by-value copies, parameters and results. */
+    const std::vector<YdspStructField>& scalarFields (const YdspStructDecl& structure) const
+    {
+        const auto it = nestedFields.find (structure.name);
+        return it == nestedFields.end() ? structure.fields : it->second;
+    }
+
     // The `state int x [[ role: voiceActivity ]]` declaration, when the
     // processor has one. The runtime reads this scalar out of each voice's
     // state slice and skips a released voice whose flag reads 0.
@@ -261,6 +290,7 @@ struct YdspAnalyzedProcessor
 
     // Analyzed event handlers (one per `event` declaration, in order).
     std::vector<YdspAnalyzedEventHandler> eventHandlers;
+    Span<const YdspEventShapeDesc> customEventShapes;
 
     // The processor's `[[ latency: N ]]` declaration, in its own sample domain
     // (0 when it declares none). A node instance divides this by its rate
@@ -290,6 +320,10 @@ inline YdspValueType toStorageType (YdspPrimitiveType type) noexcept
             return YdspValueType::int64Type;
         case YdspPrimitiveType::boolType:
             return YdspValueType::int32Type;
+        case YdspPrimitiveType::functionType:
+        case YdspPrimitiveType::processorType:
+            jassertfalse;
+            break;
     }
 
     return YdspValueType::float32Type;
@@ -395,6 +429,7 @@ struct YdspAnalyzedEdge
     int dstStream = 0;           // node output index
     int delaySamples = 0;        // inline delay on this edge
     int compensationSamples = 0; // added by the latency-compensation pass
+    bool fromVoiceMix = false;   // re-entering a bank through its own public output
 };
 
 /** A resolved parameter edge (graph inputParameter -> node inputParameter). */
@@ -464,6 +499,19 @@ struct YdspAnalyzedGraph
     // Node indices in topological execution order, for the graph's process body.
     std::vector<int> topoOrder;
 
+    // SCC representative per node (-1 outside cycles), recomputed after fusion.
+    std::vector<int> feedbackGroup;
+    std::vector<int> feedbackRegion; // sample schedule including the rest of each participating bank
+
+    bool readsHistory (const YdspAnalyzedEdge& edge) const noexcept
+    {
+        if (edge.delaySamples <= 0 || feedbackGroup.empty() || edge.srcNode < 0 || edge.dstNode < 0)
+            return false;
+
+        const auto group = feedbackGroup[static_cast<size_t> (edge.srcNode)];
+        return group >= 0 && group == feedbackGroup[static_cast<size_t> (edge.dstNode)];
+    }
+
     // Artifact latency of the whole graph, in samples: the figure a plugin
     // wrapper reports to its host. One scalar, because that is all any plugin
     // format can represent - which is why the pass equalizes across separate
@@ -474,6 +522,9 @@ struct YdspAnalyzedGraph
 /** The full result of semantic analysis of a YDSP program. */
 struct YdspAnalyzedProgram
 {
+    /** Program-local payload layouts in tag order. Names refer to the owned AST. */
+    std::vector<YdspEventShapeDesc> customEventShapes;
+
     /** The analyzed processors in the program, in declaration order. */
     std::vector<YdspAnalyzedProcessor> processors;
 

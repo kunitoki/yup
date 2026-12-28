@@ -190,7 +190,7 @@ auto newVoice = std::make_unique<Voice>(); // allocate outside the lock
 
 | Call | Returns |
 | --- | --- |
-| `getCpuUsage()` | Proportion of the available time spent in the callbacks, from 0 to 1. Not measured on Emscripten. |
+| `getCpuUsage()` | Proportion of the available time spent in the callbacks, from 0 to 1. On Emscripten, returns 0 if the [audio worklet](web.md#the-audioworklet-device) lacks `performance.now()`. |
 | `getXRunCount()` | Number of under- and overruns since the device started, or -1 when the device can't report them. |
 | `getInputLevelGetter()`, `getOutputLevelGetter()` | A `LevelMeter::Ptr`; `getCurrentLevel()` returns a decaying peak level. |
 

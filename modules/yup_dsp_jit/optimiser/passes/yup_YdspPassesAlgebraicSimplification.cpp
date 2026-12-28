@@ -67,9 +67,19 @@ public:
     bool run()
     {
         for (auto& block : fn.blocks)
+        {
+            const YdspIrInst* sine = nullptr;
+            const YdspIrInst* cosine = nullptr;
             for (auto& inst : block.insts)
-                if (inst.result >= 0)
+            {
+                if (inst.result < 0)
+                    continue;
+                if (fn.fastMath && (inst.op == YdspIrOp::sinF || inst.op == YdspIrOp::cosF))
+                    simplifyRotation (block, inst, inst.op == YdspIrOp::sinF ? sine : cosine);
+                else
                     simplify (block, inst);
+            }
+        }
 
         for (auto it = insertedOperands.rbegin(); it != insertedOperands.rend(); ++it)
             it->block->insts.insert (it->block->insts.begin() + static_cast<std::ptrdiff_t> (it->index), it->instructions.begin(), it->instructions.end());
@@ -105,6 +115,34 @@ private:
             case YdspIrOp::subI:
                 simplifySubI (block, inst);
                 break;
+
+            case YdspIrOp::maxI:
+                simplifyMaxI (block, inst);
+                break;
+
+            case YdspIrOp::minF:
+            case YdspIrOp::maxF:
+            {
+                // Keep the variable on the right for unordered inputs, and exclude signed-zero ties.
+                const auto* inner = definitions[inst.b];
+                const auto* outerLimit = definitions[inst.a];
+                if (inner == nullptr || inner->op != inst.op || outerLimit == nullptr || outerLimit->op != YdspIrOp::constF)
+                    break;
+                const auto* innerLimit = definitions[inner->a];
+                if (innerLimit == nullptr || innerLimit->op != YdspIrOp::constF)
+                    break;
+                const bool narrow = fn.valueTypes[inst.result] == YdspValueType::float32Type;
+                const auto a = narrow ? static_cast<float> (outerLimit->fvalue) : outerLimit->fvalue;
+                const auto b = narrow ? static_cast<float> (innerLimit->fvalue) : innerLimit->fvalue;
+                if (inst.op == YdspIrOp::maxF ? a < b : a > b)
+                {
+                    inst.op = YdspIrOp::movF;
+                    inst.a = inst.b;
+                    inst.b = -1;
+                    changed = true;
+                }
+                break;
+            }
 
             case YdspIrOp::mulF:
                 simplifyMulF (block, inst);
@@ -155,6 +193,10 @@ private:
                 simplifyPowF (block, inst);
                 break;
 
+            case YdspIrOp::truncI:
+                simplifyTruncI (block, inst);
+                break;
+
             default:
                 break;
         }
@@ -169,6 +211,47 @@ private:
 
         auto* definition = definitions[static_cast<size_t> (id)];
         return isConstantOp (definition->op) ? definition : nullptr;
+    }
+
+    /** Reads a bool literal, which a variable keeps as an integer. */
+    static bool isTrue (const YdspIrInst& literal) noexcept
+    {
+        return literal.op == YdspIrOp::constI ? literal.ivalue != 0 : literal.bvalue;
+    }
+
+    void simplifyRotation (const YdspIrBlock& block, YdspIrInst& inst, const YdspIrInst*& previous)
+    {
+        const auto* prior = previous;
+        previous = &inst;
+        if (prior == nullptr || ! counts.definedOnce (prior->result)
+            || fn.valueTypes[inst.result] != YdspValueType::float32Type || fn.laneCountOf (inst.result) != 1
+            || fn.valueTypes[prior->result] != fn.valueTypes[inst.result] || fn.laneCountOf (prior->result) != 1
+            || prior->keepsSeparateRounding != inst.keepsSeparateRounding)
+            return;
+
+        const auto* x = definitions[prior->a];
+        const auto* y = definitions[inst.a];
+        if (x == nullptr || y == nullptr || x->op != YdspIrOp::mulF || y->op != YdspIrOp::mulF
+            || definitionBlocks[prior->a] != &block || definitionBlocks[inst.a] != &block || x >= prior || y >= &inst)
+            return;
+
+        const bool left = x->b == y->b;
+        const int input = left ? x->b : x->a;
+        if (input != (left ? y->b : y->a) || ! counts.definedOnce (input)
+            || definitionBlocks[input] != &block || definitions[input] >= std::min (x, y))
+            return;
+
+        const auto* a = literalOf (block, left ? x->a : x->b);
+        const auto* b = literalOf (block, left ? y->a : y->b);
+        if (a == nullptr || b == nullptr || a >= x || b >= y || a->op != YdspIrOp::constF || b->op != YdspIrOp::constF
+            || a->fvalue != -b->fvalue || ! std::isnormal (static_cast<float> (a->fvalue)))
+            return;
+
+        // Opposite rotations share cosine and have opposite sines.
+        inst.op = inst.op == YdspIrOp::sinF ? YdspIrOp::negF : YdspIrOp::movF;
+        inst.a = prior->result;
+        previous = prior;
+        changed = true;
     }
 
     static bool isPowerOfTwo (int64_t value) noexcept
@@ -217,9 +300,38 @@ private:
         return false;
     }
 
+    /** Whether a value is a product with a constant zero factor, such as an unused gain of a matrix. */
+    bool isZeroProduct (int id, bool isFactor = false, int depth = 0) const
+    {
+        if (depth == 4 || ! counts.definedOnce (id))
+            return false;
+
+        const auto& value = *definitions[static_cast<size_t> (id)];
+        if (value.op == YdspIrOp::constF)
+            return isFactor && value.fvalue == 0.0;
+
+        if (value.op == YdspIrOp::movF)
+            return isZeroProduct (value.a, isFactor, depth + 1);
+
+        return value.op == YdspIrOp::mulF
+            && (isZeroProduct (value.a, true, depth + 1) || isZeroProduct (value.b, true, depth + 1));
+    }
+
     //==============================================================================
     void simplifyAddF (YdspIrBlock& block, YdspIrInst& inst)
     {
+        // Dropped in strict mode too: only a NaN, an infinity or the sign of a zero can tell.
+        if (isZeroProduct (inst.a))
+            std::swap (inst.a, inst.b);
+
+        if (isZeroProduct (inst.b))
+        {
+            changed = true;
+            inst.op = YdspIrOp::movF;
+            inst.b = -1;
+            return;
+        }
+
         // x + 0.0 -> x is not exact in strict mode: x = -0.0 gives
         // +0.0, so it is fast-math only (subtraction needs a positive zero).
         if (fn.fastMath)
@@ -267,13 +379,21 @@ private:
 
     void simplifySubF (YdspIrBlock& block, YdspIrInst& inst)
     {
-        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && lit->fvalue == 0.0
-            && (fn.fastMath || ! std::signbit (lit->fvalue)))
+        const auto* lit = literalOf (block, inst.b);
+        if (isZeroProduct (inst.b) || (lit != nullptr && lit->fvalue == 0.0 && (fn.fastMath || ! std::signbit (lit->fvalue))))
         {
             changed = true;
             inst.op = YdspIrOp::movF;
             inst.b = -1;
             return;
+        }
+
+        if (isZeroProduct (inst.a))
+        {
+            changed = true;
+            inst.op = YdspIrOp::negF;
+            inst.a = inst.b;
+            inst.b = -1;
         }
     }
 
@@ -286,6 +406,93 @@ private:
             inst.b = -1;
             return;
         }
+    }
+
+    void simplifyTruncI (YdspIrBlock& block, YdspIrInst& inst)
+    {
+        // The low 32 bits of a wrapping sum or product depend only on those of
+        // its operands: a noise generator that multiplies in int64 stays in int32.
+        std::vector<YdspIrInst> narrow;
+        if (fn.laneCountOf (inst.result) != 1 || narrowed (block, inst.a, inst, narrow) < 0
+            || narrow.empty() || narrow.back().op == YdspIrOp::constI)
+            return;
+
+        const int result = inst.result;
+        inst = narrow.back();
+        inst.result = result;
+        narrow.pop_back();
+        fn.valueTypes.resize (fn.valueTypes.size() + narrow.size(), YdspValueType::int32Type);
+        if (! fn.valueLanes.empty())
+            fn.valueLanes.resize (fn.valueTypes.size(), 1);
+        insertedOperands.push_back ({ &block, static_cast<size_t> (&inst - block.insts.data()), std::move (narrow) });
+        changed = true;
+    }
+
+    /** Appends int32 instructions computing the low half of an int64 value ahead of `reader`, and returns their result or -1. */
+    int narrowed (const YdspIrBlock& block, int value, const YdspIrInst& reader, std::vector<YdspIrInst>& narrow) const
+    {
+        if (! counts.definedOnce (value) || definitionBlocks[static_cast<size_t> (value)] != &block
+            || definitions[static_cast<size_t> (value)] >= &reader)
+            return -1;
+
+        const auto& definition = *definitions[static_cast<size_t> (value)];
+        auto inst = definition;
+
+        if (definition.op == YdspIrOp::extI)
+        {
+            const bool stillHeld = fn.valueTypes[static_cast<size_t> (definition.a)] == YdspValueType::int32Type
+                                && std::none_of (&definition, &reader, [&definition] (const YdspIrInst& between)
+            {
+                return between.result == definition.a;
+            });
+            return stillHeld ? definition.a : -1;
+        }
+
+        if (definition.op == YdspIrOp::constI)
+        {
+            inst.ivalue = static_cast<int32_t> (definition.ivalue);
+        }
+        else
+        {
+            if ((definition.op != YdspIrOp::addI && definition.op != YdspIrOp::subI && definition.op != YdspIrOp::mulI)
+                || definition.saturatingIntegerArithmetic || counts.useCount (value) != 1)
+                return -1;
+
+            inst.a = narrowed (block, definition.a, reader, narrow);
+            inst.b = inst.a < 0 ? -1 : narrowed (block, definition.b, reader, narrow);
+            if (inst.b < 0)
+                return -1;
+
+            inst.overflowFreeIntegerArithmetic = false;
+        }
+
+        inst.result = static_cast<int> (fn.valueTypes.size() + narrow.size());
+        narrow.push_back (inst);
+        return inst.result;
+    }
+
+    void simplifyMaxI (YdspIrBlock& block, YdspIrInst& inst)
+    {
+        if (! counts.definedOnce (inst.b) || counts.useCount (inst.b) != 1 || definitionBlocks[inst.b] != &block)
+            return;
+        auto& sub = *definitions[inst.b];
+        if (sub.op != YdspIrOp::subI || ! sub.saturatingIntegerArithmetic || sub.overflowFreeIntegerArithmetic
+            || ! counts.definedOnce (sub.b) || definitions[sub.b]->op != YdspIrOp::constI || definitions[sub.b]->ivalue != 1
+            || &sub + 1 != &inst || sub.a == sub.result || fn.laneCountOf (inst.result) != 1
+            || fn.valueTypes[sub.a] != fn.valueTypes[inst.a] || fn.valueTypes[sub.a] != fn.valueTypes[sub.result])
+            return;
+
+        // max(floor, saturate(x - 1)) only needs the decrement when x > floor.
+        // Even at INT_MIN the wrapped value is never selected.
+        sub.saturatingIntegerArithmetic = false;
+        const int condition = static_cast<int> (fn.valueTypes.size());
+        fn.valueTypes.push_back (YdspValueType::boolType);
+        if (! fn.valueLanes.empty())
+            fn.valueLanes.push_back (1);
+        insertedOperands.push_back ({ &block, static_cast<size_t> (&inst - block.insts.data()),
+                                      { { YdspIrOp::gtI, condition, sub.a, inst.a } } });
+        inst = { YdspIrOp::selectB, inst.result, condition, sub.result, inst.a };
+        changed = true;
     }
 
     void simplifyMulF (YdspIrBlock& block, YdspIrInst& inst)
@@ -391,6 +598,22 @@ private:
 
     void simplifyMulI (YdspIrBlock& block, YdspIrInst& inst)
     {
+        if (const auto* gate = definitions[inst.b]; gate != nullptr && gate->op == YdspIrOp::selectB
+            && definitionBlocks[inst.b] == &block && gate < &inst && counts.definedOnce (gate->a) && counts.useCount (inst.b) == 1
+            && (definitionBlocks[gate->a] != &block || definitions[gate->a] < gate)
+            && fn.valueTypes[inst.a] == fn.valueTypes[inst.result] && fn.laneCountOf (inst.result) == 1)
+        {
+            const auto* on = definitions[gate->b];
+            const auto* off = definitions[gate->c];
+            if (on != nullptr && off != nullptr && on->op == YdspIrOp::constI && on->ivalue == 1
+                && off->op == YdspIrOp::constI && off->ivalue == 0 && fn.valueTypes[gate->c] == fn.valueTypes[inst.result])
+            {
+                inst = { YdspIrOp::selectB, inst.result, gate->a, inst.a, gate->c };
+                changed = true;
+                return;
+            }
+        }
+
         if (const auto* lit = literalOf (block, inst.b); lit != nullptr && lit->ivalue == 1)
         {
             changed = true;
@@ -609,7 +832,7 @@ private:
 
     void simplifyAndB (YdspIrBlock& block, YdspIrInst& inst)
     {
-        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && lit->bvalue)
+        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && isTrue (*lit))
         {
             changed = true;
             inst.op = YdspIrOp::movB;
@@ -617,7 +840,7 @@ private:
             return;
         }
 
-        if (const auto* lit = literalOf (block, inst.a); lit != nullptr && lit->bvalue)
+        if (const auto* lit = literalOf (block, inst.a); lit != nullptr && isTrue (*lit))
         {
             changed = true;
             inst.op = YdspIrOp::movB;
@@ -626,7 +849,7 @@ private:
             return;
         }
 
-        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && ! lit->bvalue)
+        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && ! isTrue (*lit))
         {
             changed = true;
             inst.op = YdspIrOp::constB;
@@ -638,7 +861,7 @@ private:
 
     void simplifyOrB (YdspIrBlock& block, YdspIrInst& inst)
     {
-        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && ! lit->bvalue)
+        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && ! isTrue (*lit))
         {
             changed = true;
             inst.op = YdspIrOp::movB;
@@ -646,7 +869,7 @@ private:
             return;
         }
 
-        if (const auto* lit = literalOf (block, inst.a); lit != nullptr && ! lit->bvalue)
+        if (const auto* lit = literalOf (block, inst.a); lit != nullptr && ! isTrue (*lit))
         {
             changed = true;
             inst.op = YdspIrOp::movB;
@@ -655,7 +878,7 @@ private:
             return;
         }
 
-        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && lit->bvalue)
+        if (const auto* lit = literalOf (block, inst.b); lit != nullptr && isTrue (*lit))
         {
             changed = true;
             inst.op = YdspIrOp::constB;
@@ -767,40 +990,29 @@ private:
                     return;
                 }
 
-                if (exp == 2.0)
+                if (exp >= 2.0 && exp <= 10.0 && exp == std::trunc (exp))
                 {
+                    // Split the power into two balanced factors, sharing their squares.
+                    const auto multiply = [&] (int a, int b)
+                    {
+                        const int id = newTemp (lanes);
+                        ops.push_back ({ YdspIrOp::mulF, id, a, b });
+                        return id;
+                    };
+
+                    const int power = static_cast<int> (exp);
+                    const int x2 = power >= 3 ? multiply (base, base) : -1;
+                    const int x3 = power >= 5 && power != 8 ? multiply (x2, base) : -1;
+                    const int x4 = power == 7 || power == 8 ? multiply (x2, x2) : -1;
+                    const int x5 = power == 10 ? multiply (x3, x2) : -1;
+                    const int factors[] { base, x2, x3, x4, x5 };
+                    inst.a = power == 9 ? multiply (x3, x3) : factors[(power - 1) / 2];
+                    inst.b = power == 9 ? x3 : factors[power / 2 - 1];
+
                     if (! ops.empty())
                         insertedOperands.push_back ({ &block, instIndex, std::move (ops) });
 
                     inst.op = YdspIrOp::mulF;
-                    inst.a = base;
-                    inst.b = base;
-                    inst.c = -1;
-                    changed = true;
-                    return;
-                }
-
-                if (exp == 3.0)
-                {
-                    const int x2 = newTemp (lanes);
-                    ops.push_back ({ YdspIrOp::mulF, x2, base, base });
-                    insertedOperands.push_back ({ &block, instIndex, std::move (ops) });
-                    inst.op = YdspIrOp::mulF;
-                    inst.a = x2;
-                    inst.b = base;
-                    inst.c = -1;
-                    changed = true;
-                    return;
-                }
-
-                if (exp == 4.0)
-                {
-                    const int x2 = newTemp (lanes);
-                    ops.push_back ({ YdspIrOp::mulF, x2, base, base });
-                    insertedOperands.push_back ({ &block, instIndex, std::move (ops) });
-                    inst.op = YdspIrOp::mulF;
-                    inst.a = x2;
-                    inst.b = x2;
                     inst.c = -1;
                     changed = true;
                     return;
@@ -850,11 +1062,20 @@ private:
 
                 if (exp == 0.5)
                 {
-                    if (! ops.empty())
-                        insertedOperands.push_back ({ &block, instIndex, std::move (ops) });
-
-                    inst.op = YdspIrOp::sqrtF;
-                    inst.a = base;
+                    // Unlike sqrt, pow(-inf, 0.5) is +inf and pow(-0, 0.5) is +0.
+                    const auto infinity = std::numeric_limits<double>::infinity();
+                    const int negativeInfinity = emitFloatConst (-infinity, ops);
+                    const int positiveInfinity = emitFloatConst (infinity, ops);
+                    const int special = newTemp (lanes);
+                    fn.valueTypes[static_cast<size_t> (special)] = YdspValueType::boolType;
+                    const int argument = newTemp (lanes);
+                    const int root = newTemp (lanes);
+                    ops.push_back ({ YdspIrOp::eqF, special, base, negativeInfinity });
+                    ops.push_back ({ YdspIrOp::selectB, argument, special, positiveInfinity, base });
+                    ops.push_back ({ YdspIrOp::sqrtF, root, argument });
+                    insertedOperands.push_back ({ &block, instIndex, std::move (ops) });
+                    inst.op = YdspIrOp::absF;
+                    inst.a = root;
                     inst.b = inst.c = -1;
                     changed = true;
                     return;

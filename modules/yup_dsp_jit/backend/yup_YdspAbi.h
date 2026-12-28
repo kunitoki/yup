@@ -70,13 +70,13 @@ using YdspEventHandlerFn = void (*) (YdspEventContext*);
 // YdspEventContext's own base and so apply here with no adjustment.
 struct YdspOutputEventQueue
 {
-    YdspEventContext staging {};
+    YdspEventContext staging {}; // sampleOffset holds the host-frame delay until commit
 
     struct Entry // a committed event: staging's snapshot plus emitEvent's operands
     {
         int32_t sampleOffset = 0;
         int32_t endpointIndex = 0;
-        int64_t shapeTag = 0;
+        int64_t shapeTag = 0; // zero cancels delayed emits on endpointIndex
         YdspEventContext fields {};
     };
 
@@ -103,9 +103,8 @@ struct YdspOutputEventQueue
 
 static_assert (offsetof (YdspOutputEventQueue, staging) == 0);
 
-// Commits queue->staging (shape shapeTag, at sampleOffset, endpoint
-// endpointIndex) as a new entry, or increments queue->droppedCount if the
-// queue is at its reserved capacity. Defined out-of-line in yup_YdspGraph.cpp.
+// Commits staging at sampleOffset, consuming and clearing its relative delay.
+// Negative delays and queue overflow increment droppedCount.
 extern "C" void ydspCommitOutputEvent (YdspOutputEventQueue* queue, int64_t shapeTag, int32_t sampleOffset, int32_t endpointIndex);
 
 //==============================================================================

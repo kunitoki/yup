@@ -27,10 +27,14 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <limits>
+#include <thread>
 #include <vector>
 
 #if YUP_WASM
+
+#include <emscripten/emscripten.h>
 
 #include "yup_YdspTestPatches.h"
 
@@ -141,7 +145,7 @@ TEST (YdspWasmBackendTests, CompilesAndRunsPassThrough)
     auto& graph = *graphOwner;
     graph.prepare (44100.0, 128);
 
-    graph.prewarmKernels();
+    ASSERT_TRUE (graph.prewarmKernels().wasOk());
 
     const auto input = makeRamp (128);
     std::vector<float> output (128, 0.0f);
@@ -153,6 +157,113 @@ TEST (YdspWasmBackendTests, CompilesAndRunsPassThrough)
 
     for (int i = 0; i < 128; ++i)
         EXPECT_FLOAT_EQ (input[static_cast<size_t> (i)], output[static_cast<size_t> (i)]);
+}
+
+TEST (YdspWasmBackendTests, MissingRealmDoesNotCompileOrAdvanceStateDuringProcessing)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (wasmAccumulateSource, compiler);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (44100.0, 1).wasOk());
+
+    float input = 2.0f;
+    float output = -1.0f;
+    YdspInputBuffer inputs[] { Span<const float> (&input, 1) };
+    YdspOutputBuffer outputs[] { Span<float> (&output, 1) };
+    const YdspProcessRequest request { inputs, outputs, 1 };
+
+    // Simulate a fresh worklet realm without disturbing other graphs' handles.
+    EM_ASM ({
+        Module.savedYdspRegistry = Module.yupDspKernelRegistry;
+        Module.yupDspKernelRegistry = undefined;
+    });
+    EXPECT_EQ (YdspProcessResult::notPrepared, graph->process (request));
+    EXPECT_FLOAT_EQ (-1.0f, output);
+    EXPECT_EQ (0, EM_ASM_INT ({ return Module.yupDspKernelRegistry ? 1 : 0; }));
+    EXPECT_TRUE (graph->prewarmKernels().wasOk());
+    EXPECT_EQ (YdspProcessResult::ok, graph->process (request));
+    EXPECT_FLOAT_EQ (2.0f, output);
+    graph->releaseKernelsInCurrentRealm();
+    EXPECT_EQ (YdspProcessResult::notPrepared, graph->process (request));
+    EXPECT_TRUE (graph->prewarmKernels().wasOk());
+    EXPECT_EQ (YdspProcessResult::ok, graph->process (request));
+    EXPECT_FLOAT_EQ (4.0f, output);
+    EM_ASM ({
+        Module.yupDspKernelRegistry = Module.yupDspKernelRegistry.map (function () {
+            return function () { throw new Error ('simulated trap'); };
+        });
+    });
+    EXPECT_EQ (YdspProcessResult::kernelFailed, graph->process (request));
+    EM_ASM ({
+        Module.yupDspKernelRegistry = Module.savedYdspRegistry;
+        delete Module.savedYdspRegistry;
+    });
+    graph->reset();
+    EXPECT_EQ (YdspProcessResult::ok, graph->process (request));
+    EXPECT_FLOAT_EQ (2.0f, output);
+}
+
+#if YUP_MODULE_AVAILABLE_yup_audio_processors
+TEST (YdspWasmBackendTests, ProcessorDiscardsAllChunksAfterATrapUntilPreparedAgain)
+{
+    YdspCompiler compiler;
+    auto graph = compilePatch (R"YDSP(
+        processor P {
+            output stream out; output event notes;
+            process { out = 1.0; emit noteOn (pitch: 60, velocity: 0.8) -> notes; }
+        }
+        graph G {
+            output stream y; output event midi; node p = P;
+            connection { p.out -> y; p.notes -> midi; }
+        }
+    )YDSP", compiler);
+    ASSERT_NE (nullptr, graph);
+    YdspProcessor processor (std::move (graph));
+    const AudioSpec spec (48000.0f, 2, 1);
+    processor.prepareToPlay (spec);
+    AudioBuffer<float> audio (1, 6);
+    MidiBuffer midi;
+    ParameterChangeBuffer params;
+    AudioProcessContext<float> context { audio, midi, params, nullptr };
+
+    EM_ASM ({
+        Module.savedYdspRegistry = Module.yupDspKernelRegistry;
+        Module.ydspChunkCount = 0;
+        Module.yupDspKernelRegistry = Module.savedYdspRegistry.map (function (kernel) {
+            return function (ctx) {
+                if (++Module.ydspChunkCount === 2)
+                    throw new Error ('simulated trap');
+                kernel (ctx);
+            };
+        });
+    });
+    processor.processBlock (context);
+    EXPECT_EQ (2, EM_ASM_INT ({ return Module.ydspChunkCount; }));
+    EM_ASM ({
+        Module.yupDspKernelRegistry = Module.savedYdspRegistry;
+        delete Module.savedYdspRegistry;
+        delete Module.ydspChunkCount;
+    });
+    EXPECT_TRUE (midi.isEmpty());
+    for (int i = 0; i < audio.getNumSamples(); ++i)
+        EXPECT_FLOAT_EQ (0.0f, audio.getSample (0, i));
+
+    processor.processBlock (context);
+    EXPECT_TRUE (midi.isEmpty());
+    EXPECT_FLOAT_EQ (0.0f, audio.getSample (0, 0));
+    processor.prepareToPlay (spec);
+    processor.processBlock (context);
+    EXPECT_FALSE (midi.isEmpty());
+    EXPECT_FLOAT_EQ (1.0f, audio.getSample (0, 0));
+}
+#endif
+
+TEST (YdspWasmBackendTests, PrewarmRejectsMissingAndMalformedModules)
+{
+    EXPECT_TRUE (YdspWasmRuntime::prewarmInCurrentRealm ({ 1 }, {}).failed());
+    EXPECT_TRUE (YdspWasmRuntime::prewarmInCurrentRealm ({ -1 }, { { 0 } }).failed());
+    EXPECT_TRUE (YdspWasmRuntime::prewarmInCurrentRealm ({ 1 }, { {} }).failed());
+    EXPECT_TRUE (YdspWasmRuntime::prewarmInCurrentRealm ({ std::numeric_limits<int>::max() }, { { 0 } }).failed());
 }
 
 TEST (YdspWasmBackendTests, StateAccumulatesAcrossBlocks)
@@ -287,6 +398,200 @@ TEST (YdspWasmBackendTests, SinIntrinsicMatchesHostMath)
 
     for (int i = 0; i < 128; ++i)
         EXPECT_NEAR (std::sin (input[static_cast<size_t> (i)]), output[static_cast<size_t> (i)], 1e-6f);
+}
+
+TEST (YdspWasmBackendTests, ScalarRoundingMatchesHostMath)
+{
+    YdspCompileOptions options;
+    options.optimizationTier = YdspOptimizationTier::baseline;
+
+    const std::vector<float> input { -2.5f, -1.5f, -0.5f, -0.25f, -0.0f, 0.0f, 0.49999997f, 0.5f, 1.5f, 2.5f, 8388607.5f, -1.0e30f, std::numeric_limits<float>::infinity() };
+
+    const auto check = [&] (const String& name, float (*reference) (float))
+    {
+        YdspCompiler compiler;
+        auto graph = compilePatch ("processor P { input stream in; output stream out; process { out = " + name + " (in); } }"
+                                   "graph G { input stream x; output stream y; node p = P; connection { x -> p.in; p.out -> y; } }",
+                                   compiler,
+                                   options);
+        ASSERT_TRUE (graph != nullptr);
+
+        const auto numSamples = static_cast<int> (input.size());
+        graph->prepare (44100.0, numSamples);
+
+        std::vector<float> output (input.size());
+        const float* inPtrs[] = { input.data() };
+        float* outPtrs[] = { output.data() };
+
+        runWasmProcess (*graph, inPtrs, 1, outPtrs, 1, numSamples);
+
+        for (size_t i = 0; i < input.size(); ++i)
+            EXPECT_EQ (std::bit_cast<uint32> (reference (input[i])), std::bit_cast<uint32> (output[i])) << name << " (" << input[i] << ")";
+    };
+
+    check ("floor", [] (float x) { return std::floor (x); });
+    check ("ceil", [] (float x) { return std::ceil (x); });
+    check ("rint", [] (float x) { return std::rint (x); });
+}
+
+TEST (YdspWasmBackendTests, MathFunctionsAreThoseOfTheLibrary)
+{
+    struct Function
+    {
+        const char* call;
+        double (*twice) (double);
+        float (*single) (float) = nullptr; // Unless fast math has its own form
+    };
+
+    const Function functions[] {
+        { "sin (in)", std::sin },
+        { "cos (in)", std::cos },
+        { "tan (in)", std::tan },
+        { "asin (in)", std::asin, std::asin },
+        { "acos (in)", std::acos, std::acos },
+        { "atan (in)", std::atan },
+        { "sinh (in)", std::sinh, std::sinh },
+        { "cosh (in)", std::cosh, std::cosh },
+        { "tanh (in)", std::tanh },
+        { "asinh (in)", std::asinh, std::asinh },
+        { "acosh (in)", std::acosh, std::acosh },
+        { "atanh (in)", std::atanh, std::atanh },
+        { "exp (in)", std::exp },
+        { "log (in)", std::log },
+        { "log10 (in)", std::log10 },
+        { "round (in)", std::round, std::round },
+        { "pow (in, TYPE (0.6875))", [] (double x) { return std::pow (x, 0.6875); } },
+        { "atan2 (in, TYPE (0.6875))", [] (double x) { return std::atan2 (x, 0.6875); } },
+        { "fmod (in, TYPE (0.6875))", [] (double x) { return std::fmod (x, 0.6875); }, [] (float x) { return std::fmod (x, 0.6875f); } }
+    };
+
+    const auto check = [] (const Function& function, const char* type, auto zero, bool fastMath)
+    {
+        using Float = decltype (zero);
+        SCOPED_TRACE (String (function.call) + " " + type + (fastMath ? " fast" : " strict"));
+
+        std::vector<Float> input { Float (-2.5), Float (-1), Float (-0.6), Float (-0.0), Float (0), Float (0.3), Float (0.5), Float (1), Float (1.3), Float (20.1) };
+        for (int i = 0; i < 200; ++i)
+            input.push_back (Float (0.0171) * static_cast<Float> (i));
+        std::vector<Float> output (input.size());
+
+        YdspCompileOptions options;
+        options.optimizationTier = YdspOptimizationTier::baseline;
+        options.fastMath = fastMath;
+
+        YdspCompiler compiler;
+        auto graph = compilePatch (String (R"YDSP(
+            processor P { input stream TYPE in; output stream TYPE out; process { out = CALL; } }
+            graph G { input stream TYPE x; output stream TYPE y; node p = P; connection { x -> p.in; p.out -> y; } }
+        )YDSP").replace ("CALL", function.call).replace ("TYPE", type), compiler, options);
+        ASSERT_NE (nullptr, graph);
+
+        const auto numSamples = static_cast<int> (input.size());
+        ASSERT_TRUE (graph->prepare (48000.0, numSamples).wasOk());
+
+        const YdspInputBuffer inputs[] { Span<const Float> (input) };
+        YdspOutputBuffer outputs[] { Span<Float> (output) };
+        ASSERT_EQ (YdspProcessResult::ok, graph->process ({ inputs, outputs, numSamples, {}, {} }));
+
+        for (size_t i = 0; i < input.size(); ++i)
+        {
+            // Strict math evaluates a float32 call in float64 and rounds it once
+            const auto expected = fastMath ? static_cast<Float> (function.single (static_cast<float> (input[i])))
+                                           : static_cast<Float> (function.twice (input[i]));
+
+            if (std::isnan (expected))
+                EXPECT_TRUE (std::isnan (output[i])) << input[i];
+            else
+                EXPECT_EQ (0, std::memcmp (&expected, &output[i], sizeof (Float))) << input[i] << ": " << expected << ", " << output[i];
+        }
+    };
+
+    for (const auto& function : functions)
+    {
+        check (function, "float32", 0.0f, false);
+        check (function, "float64", 0.0, false);
+
+        if (function.single != nullptr)
+            check (function, "float32", 0.0f, true);
+    }
+}
+
+#if __EMSCRIPTEN_PTHREADS__
+TEST (YdspWasmBackendTests, MathFunctionsRunOnAnotherThread)
+{
+    YdspCompileOptions options;
+    options.fastMath = false;
+
+    YdspCompiler compiler;
+    auto graph = compilePatch (wasmSinSource, compiler, options);
+    ASSERT_NE (nullptr, graph);
+    ASSERT_TRUE (graph->prepare (44100.0, 128).wasOk());
+
+    const auto input = makeRamp (128, -0.3f);
+    std::vector<float> output (128);
+    const YdspInputBuffer inputs[] { Span<const float> (input) };
+    YdspOutputBuffer outputs[] { Span<float> (output) };
+    auto prewarmed = false;
+    auto result = YdspProcessResult::notPrepared;
+
+    std::thread audio ([&]
+    {
+        prewarmed = graph->prewarmKernels().wasOk();
+        result = graph->process ({ inputs, outputs, 128, {}, {} });
+    });
+    audio.join();
+
+    EXPECT_TRUE (prewarmed);
+    ASSERT_EQ (YdspProcessResult::ok, result);
+
+    for (size_t i = 0; i < input.size(); ++i)
+        EXPECT_EQ (static_cast<float> (std::sin (static_cast<double> (input[i]))), output[i]) << input[i];
+}
+#endif
+
+TEST (YdspWasmBackendTests, RemaindersKeepTheirBitsAcrossWraps)
+{
+    YdspCompiler compiler;
+    YdspCompileOptions options;
+    options.fastMath = false;
+    auto graph = compilePatch (R"YDSP(
+        processor P { input stream a; input stream b; output stream out; process { out = fmod (a, b); } }
+        graph G { input stream a; input stream b; output stream y; node p = P; connection { a -> p.a; b -> p.b; p.out -> y; } }
+    )YDSP",
+                               compiler,
+                               options);
+    ASSERT_NE (nullptr, graph);
+
+    const auto infinity = std::numeric_limits<float>::infinity();
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> a, b;
+
+    for (const auto x : { -6.5f, -3.25f, -1.5f, -0.0f, 0.0f, std::nextafter (3.25f, 0.0f), 3.25f, 5.0f, std::nextafter (6.5f, 0.0f), 6.5f, 9.75f, 67108864.0f, infinity, nan })
+    {
+        for (const auto y : { 3.0f, 3.25f, -3.25f, 0.0f, infinity, nan })
+        {
+            a.push_back (x);
+            b.push_back (y);
+        }
+    }
+
+    const auto numSamples = static_cast<int> (a.size());
+    ASSERT_TRUE (graph->prepare (48000.0, numSamples).wasOk());
+
+    std::vector<float> output (a.size());
+    const float* inPtrs[] = { a.data(), b.data() };
+    float* outPtrs[] = { output.data() };
+    runWasmProcess (*graph, inPtrs, 2, outPtrs, 1, numSamples);
+
+    for (size_t i = 0; i < a.size(); ++i)
+    {
+        const auto expected = std::fmod (a[i], b[i]);
+
+        if (std::isnan (expected))
+            EXPECT_TRUE (std::isnan (output[i])) << a[i] << ", " << b[i];
+        else
+            EXPECT_EQ (std::bit_cast<uint32> (expected), std::bit_cast<uint32> (output[i])) << a[i] << ", " << b[i];
+    }
 }
 
 TEST (YdspWasmBackendTests, PolyphonicVoiceBankWithMidiEvents)
@@ -733,9 +1038,8 @@ TEST (YdspWasmBackendTests, StackForwardingAndLocalTeeReduceLocalsInArithmeticCh
 
     for (size_t i = 0; i < input.size(); ++i)
     {
-        // The default compile contracts each multiply-add, which rounds once.
-        const float t = std::fma (input[i], 0.5f, 0.25f);
-        const float expected = std::fma (std::fma (t, t, t), 1.5f, -0.125f);
+        const float t = input[i] * 0.5f + 0.25f;
+        const float expected = (t * t + t) * 1.5f - 0.125f;
         EXPECT_FLOAT_EQ (expected, output[i]) << "at " << i;
     }
 }

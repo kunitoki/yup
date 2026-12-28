@@ -1,0 +1,40 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+// Equal-power gains from hard left (-1) to hard right (+1).
+// atan (1) gives pi/4 in T without widening the float32 pi constant.
+func panRight<T> (pan: T): T {
+    if (pan <= T (-1)) { return T (0); }
+    if (pan >= T (1)) { return T (1); }
+    return sin ((pan + T (1)) * atan (T (1)));
+}
+
+func panLeft<T> (pan: T): T {
+    return panRight (-pan);
+}
+
+// Equal-power fade from a (0) to b (1). Correlated inputs can sum above unity.
+func crossfade<T> (a: T, b: T, mix: T): T {
+    if (mix <= T (0)) { return a; }
+    if (mix >= T (1)) { return b; }
+    let angle = mix * acos (T (0));
+    return a * cos (angle) + b * sin (angle);
+}

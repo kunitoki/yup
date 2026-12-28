@@ -143,6 +143,10 @@ int64_t YdspAudioGraph::getIntParameter (StringRef qualifiedName) const noexcept
 
 int64_t YdspAudioGraph::getIntParameterBySlot (int slot) const noexcept
 {
+    if (parameterBank.isParameter (slot, YdspValueType::int32Type))
+        return parameterBank.readParameter<int32> (slot, YdspValueType::int32Type);
+    if (parameterBank.isParameter (slot, YdspValueType::boolType))
+        return parameterBank.readParameter<int32> (slot, YdspValueType::boolType) != 0;
     return parameterBank.readParameter<int64_t> (slot, YdspValueType::int64Type);
 }
 
@@ -153,7 +157,12 @@ void YdspAudioGraph::setIntParameter (StringRef qualifiedName, int64_t value)
 
 void YdspAudioGraph::setIntParameterBySlot (int slot, int64_t value)
 {
-    queueParameter (slot, YdspValueType::int64Type, value);
+    if (parameterBank.isParameter (slot, YdspValueType::int32Type))
+        queueParameter (slot, YdspValueType::int32Type, static_cast<int32> (jlimit<int64> (std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max(), value)));
+    else if (parameterBank.isParameter (slot, YdspValueType::boolType))
+        queueParameter (slot, YdspValueType::boolType, static_cast<int32> (value != 0));
+    else
+        queueParameter (slot, YdspValueType::int64Type, value);
 }
 
 int YdspAudioGraph::getParameterSlot (StringRef qualifiedName) const noexcept
@@ -172,7 +181,7 @@ bool YdspAudioGraph::supportsSampleAccurateAutomation (int slot) const noexcept
             continue;
 
         const auto& node = nodes[static_cast<size_t> (nodeIndex)];
-        if (node.rateMultiplier != 1 || node.rateDivider != 1)
+        if (node.rateDivider != 1)
             return false;
     }
 
@@ -186,15 +195,32 @@ uint64_t YdspAudioGraph::getDroppedEventCount() const noexcept
 
 size_t YdspAudioGraph::getMidiOutputBufferSizeBytes() const noexcept
 {
-    size_t events = 0;
+    return report.prepared ? static_cast<size_t> (report.prepared->midiOutputBytes) : 0;
+}
+
+std::optional<int> YdspAudioGraph::midiOutputBytes (int requestedSlots) const noexcept
+{
+    // MidiBuffer grows its int-sized array by half plus alignment padding.
+    constexpr size_t maxBytes = (std::numeric_limits<int>::max() - 8) / 3 * 2;
+    constexpr size_t bytesPerEvent = 24; // six-byte header, F0, up to 16 data bytes, F7
+    size_t bytes = 0;
     for (const auto& node : nodes)
     {
         size_t routes = 0;
         for (const auto& destinations : node.outputRouting)
-            routes = std::max (routes, destinations.size());
-        events += static_cast<size_t> (node.voiceCount) * (node.carryQueue.capacity() + node.outputEventQueue.entries.capacity() * routes);
+        {
+            const auto hostRoutes = std::count_if (destinations.begin(), destinations.end(), [] (const auto& route) { return route.dstNode < 0; });
+            routes = std::max (routes, static_cast<size_t> (hostRoutes));
+        }
+
+        // Voices share both queues, drained once per node after all voices.
+        const auto slots = requestedSlots > 0 ? static_cast<size_t> (requestedSlots) * 2
+                                              : node.carryQueue.capacity() + node.outputEventQueue.entries.capacity();
+        if (routes != 0 && slots > (maxBytes - bytes) / bytesPerEvent / routes)
+            return std::nullopt;
+        bytes += slots * routes * bytesPerEvent;
     }
-    return events * 16;
+    return static_cast<int> (bytes);
 }
 
 uint64_t YdspAudioGraph::getDroppedOutputEventCount() const noexcept
@@ -250,6 +276,11 @@ int64_t YdspAudioGraph::getIntOutputValue (StringRef qualifiedName) const noexce
 
 int64_t YdspAudioGraph::getIntOutputValueBySlot (int slot) const noexcept
 {
+    // A meter is of one type, and reads as zero as any other
+    if (const auto value = parameterBank.readMeter<int32> (slot, YdspValueType::int32Type); value != 0)
+        return value;
+    if (parameterBank.readMeter<int32> (slot, YdspValueType::boolType) != 0)
+        return 1;
     return parameterBank.readMeter<int64_t> (slot, YdspValueType::int64Type);
 }
 
@@ -282,11 +313,12 @@ int YdspAudioGraph::getActiveVoiceCount (StringRef nodeName) const noexcept
 
         for (const int member : group.members)
         {
-            if (nodes[static_cast<size_t> (member)].activityByteOffset >= 0)
-            {
+            const auto& memberNode = nodes[static_cast<size_t> (member)];
+            if (! memberNode.rateConverters.empty())
+                return group.voiceCount;
+
+            if (activityMember < 0 && memberNode.activityByteOffset >= 0)
                 activityMember = member;
-                break;
-            }
         }
 
         if (activityMember < 0)

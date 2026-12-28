@@ -50,6 +50,7 @@ protected:
     YdspMem memPtrIndexed (const YdspGp& base, const YdspGp& index, uint32_t scaleLog2, int32_t offset) const override;
 
     YdspMem emitStateMem (YdspValueType type, int base, int indexValue) override;
+    YdspMem emitArrayElementMem (int32_t offset, int accessBytes) override;
     YdspMem emitVectorStateMem (int base, int indexValue) override;
     YdspMem emitVectorStreamMem (const YdspGp& base, int indexValue) override;
 
@@ -92,11 +93,13 @@ protected:
     void emitReduceAddFloat (const YdspFp& dst, const YdspFp& src) override;
     void emitInsertFloat (const YdspFp& dst, const YdspFp& srcVec, const YdspFp& srcScalar, int lane) override;
     void emitExtractFloat (const YdspFp& dst, const YdspFp& srcVec, int lane) override;
+    void emitSlideFloat (const YdspFp& dst, const YdspFp& before, const YdspFp& src) override;
+    void emitDeinterleaveFloat (const YdspFp& dst, const YdspFp& low, const YdspFp& high, bool odd) override;
+    void emitInterleaveFloat (const YdspFp& dst, const YdspFp& even, const YdspFp& odd, bool high) override;
     void emitBitcastFloatToInt (const YdspGp& dst, const YdspFp& src) override;
     void emitBitcastIntToFloat (const YdspFp& dst, const YdspGp& src) override;
     void emitAddPointerImm (const YdspGp& dst, const YdspGp& src, int32_t imm) override;
 
-    void roundFloat (const YdspFp& reg, int mode) override;
     void intBinary (YdspIrOp op, const YdspGp& dst, const YdspGp& srcA, const YdspGp& srcB) override;
     void emitSaturatingIntBinary (YdspIrOp op, const YdspGp& dst, const YdspGp& srcA, const YdspGp& srcB) override;
     void intUnaryNeg (const YdspGp& dst, const YdspGp& src) override;
@@ -130,15 +133,19 @@ protected:
 
 private:
     int estimateLiveGpRegs (const YdspIrFunction& fn, int scope) const;
+    YdspGp arrayBaseReg (int base);
 
-    // Keyed by scope and region base: the scope is the outermost loop the
-    // accessing block sits in (an index into the function's loops), or -1.
+    // Keyed by region base and loop scope (outermost loop or local ring bank, -1 outside).
     std::map<std::pair<int, int>, YdspGp> stateArrayBaseRegs;
     std::map<int, std::vector<std::pair<int, YdspGp>>> loopArrayBases; // by preheader block
     std::unordered_map<int, YdspGp> vectorIndexRegs;
+    std::map<std::tuple<int, int, int>, int> vectorAnchors;  // by block, index and region base: the base whose address it shares
+    std::map<std::pair<int, int>, YdspGp> vectorElementRegs; // by index and shared base
     std::unordered_map<int32_t, YdspGp> wrapLastRegs;
     int lastUnhoistedArrayBase = -1;
     YdspGp lastUnhoistedArrayBaseReg;
+    int32_t lastArrayWindow = -1;
+    YdspGp lastArrayWindowReg;
 };
 
 } // namespace yup

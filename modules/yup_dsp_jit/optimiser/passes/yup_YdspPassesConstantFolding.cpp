@@ -35,6 +35,9 @@ struct ConstEntry
     double f = 0.0;
     int64_t i = 0;
     bool b = false;
+
+    // A bool variable is stored as an int32, so its constant is an integer one.
+    bool isTrue() const noexcept { return isBool ? b : i != 0; }
 };
 
 double computeUnaryFloat (YdspIrOp op, double x)
@@ -253,6 +256,14 @@ private:
         return id >= 0 && static_cast<size_t> (id) < constants.size() ? constants[static_cast<size_t> (id)] : unknown;
     }
 
+    double roundToStorage (int id, double value) const
+    {
+        if (static_cast<size_t> (id) < fn.valueTypes.size() && fn.valueTypes[static_cast<size_t> (id)] == YdspValueType::float32Type)
+            return static_cast<float> (value);
+
+        return value;
+    }
+
     void fold (YdspIrInst& inst)
     {
         if (isConstantOp (inst.op) && inst.result >= 0)
@@ -266,7 +277,7 @@ private:
 
             if (inst.op == YdspIrOp::constF)
             {
-                entry = { true, true, false, inst.fvalue, 0, false };
+                entry = { true, true, false, roundToStorage (inst.result, inst.fvalue), 0, false };
             }
             else if (inst.op == YdspIrOp::constI)
             {
@@ -347,14 +358,7 @@ private:
             result.i = static_cast<int64_t> (result.b);
 
         if (result.isFloat)
-        {
-            // A folded float32 value rounds once to float32 so folded
-            // and unfolded code agree; keeping the double intermediate
-            // would hand the folded build extra precision.
-            if (static_cast<size_t> (inst.result) < fn.valueTypes.size()
-                && fn.valueTypes[static_cast<size_t> (inst.result)] == YdspValueType::float32Type)
-                result.f = static_cast<float> (result.f);
-        }
+            result.f = roundToStorage (inst.result, result.f);
         else if (! result.isBool && isInt32)
         {
             // Consumers must see the same signed value as a 32-bit register.
@@ -438,12 +442,8 @@ private:
         if ((inst.op == YdspIrOp::loadStateArrayF) != isFloat)
             return;
 
-        const auto table = std::find_if (fn.stateArrays.begin(), fn.stateArrays.end(), [&] (const YdspIrFunction::StateArray& array)
-        {
-            return array.compileTimeConstant && array.base == inst.memIndex && array.type == type;
-        });
-
-        if (table == fn.stateArrays.end() || ! a.isConst || a.isFloat || a.isBool || a.i < 0 || a.i >= table->length
+        const auto* table = findConstantStateArray (fn, inst.memIndex, type);
+        if (table == nullptr || ! a.isConst || a.isFloat || a.isBool || a.i < 0 || a.i >= table->length
             || definitionCount[static_cast<size_t> (inst.result)] != 1 || fn.laneCountOf (inst.result) != 1)
             return;
 
@@ -501,9 +501,6 @@ private:
                 break;
             case YdspIrOp::divF:
                 result = { true, true, false, a.f / b.f };
-                break;
-            case YdspIrOp::modF:
-                result = { true, true, false, std::fmod (a.f, b.f) };
                 break;
             case YdspIrOp::negF:
                 result = { true, true, false, -a.f };
@@ -627,13 +624,13 @@ private:
                 break;
 
             case YdspIrOp::andB:
-                result = { true, false, true, 0.0, 0, a.b && b.b };
+                result = { true, false, true, 0.0, 0, a.isTrue() && b.isTrue() };
                 break;
             case YdspIrOp::orB:
-                result = { true, false, true, 0.0, 0, a.b || b.b };
+                result = { true, false, true, 0.0, 0, a.isTrue() || b.isTrue() };
                 break;
             case YdspIrOp::notB:
-                result = { true, false, true, 0.0, 0, ! a.b };
+                result = { true, false, true, 0.0, 0, ! a.isTrue() };
                 break;
 
             case YdspIrOp::extI:
@@ -644,7 +641,7 @@ private:
                 break;
             case YdspIrOp::ftoi:
             {
-                const double value = fn.valueTypes[static_cast<size_t> (inst.a)] == YdspValueType::float32Type ? static_cast<float> (a.f) : a.f;
+                const double value = a.f;
                 const auto truncated = std::trunc (value);
                 const auto converted = std::isnan (value) ? int64_t { 0 }
                                      : truncated >= -static_cast<double> (intMin) ? intMax
@@ -699,13 +696,16 @@ private:
                 result = { true, true, false, std::fmin (std::fmax (a.f, b.f), c.f) };
                 break;
             case YdspIrOp::lerpF:
-                result = { true, true, false, a.f + (b.f - a.f) * c.f };
+            {
+                const auto delta = roundToStorage (inst.result, b.f - a.f);
+                result = { true, true, false, a.f + roundToStorage (inst.result, delta * c.f) };
                 break;
+            }
             case YdspIrOp::fmaF:
-                result = { true, true, false, a.f * b.f + c.f };
+                result = { true, true, false, std::fma (static_cast<float> (a.f), static_cast<float> (b.f), static_cast<float> (c.f)) };
                 break;
             case YdspIrOp::selectB:
-                result = a.b ? b : c;
+                result = a.isTrue() ? b : c;
                 break;
 
             case YdspIrOp::movF:

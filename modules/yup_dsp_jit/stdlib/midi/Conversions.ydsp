@@ -1,0 +1,37 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+// A 14-bit wheel has 8192 steps below center but only 8191 above it.
+func pitchBendToSemitones<T> (wheel: T, semitones: T): T {
+    let offset = clamp (wheel, T (0), T (16383)) - T (8192);
+    return (offset / (offset < T (0) ? T (8192) : T (8191))) * semitones;
+}
+
+func controllerToNormalized<T> (value: T): T {
+    return clamp (value, T (0), T (127)) / T (127);
+}
+
+// Note events already carry normalized velocity. Nonpositive exponents select linear response.
+func velocityCurve<T> (velocity: T, exponent: T): T {
+    let level = clamp (velocity, T (0), T (1));
+    if (exponent <= T (0)) { return level; }
+    return pow (level, exponent);
+}

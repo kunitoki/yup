@@ -27,6 +27,8 @@ schedules no test build. Windows keeps yup_python, as ci.yml keys its wheel
 builds on it.
 Build files a platform lists under "owns" (its workflow, cmake platform files)
 trigger a full build of the platforms owning them and are ignored by the others.
+The tooling jobs of ci.yml are platforms too, with no tests or examples: they run
+when a changed file matches their "paths", or on the global files above.
 
 Exactly one scope selects the changed files:
 
@@ -317,7 +319,7 @@ def compute_affected(changed_files, config, graph, platform=None):
     changed_tp = set()
     changed_examples = set()
     test_components = set()
-    full_build = changed_files is None
+    full_build = changed_files is None or any(re.match(pattern, file_path) for pattern in platform.get("paths", []) for file_path in changed_files)
 
     for file_path in changed_files or []:
         hits = classify_file(file_path, config, platform_skip)

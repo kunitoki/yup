@@ -34,6 +34,7 @@ bool isCseEligible (YdspIrOp op) noexcept
     // Other mutable loads remain excluded.
     if (! hasValueResult (op) || isConstantOp (op) || op == YdspIrOp::phi
         || op == YdspIrOp::loadBlockSize || op == YdspIrOp::loadSampleRate
+        || op == YdspIrOp::loadContext
         || op == YdspIrOp::loadParam || op == YdspIrOp::loadParamOut
         || op == YdspIrOp::loadStateF || op == YdspIrOp::loadStateI
         || op == YdspIrOp::loadOutput
@@ -151,6 +152,9 @@ bool YdspOptimizer::commonSubexpressionElimination (YdspIrFunction& fn)
                     shareUse (inst.b);
                 if (isValueIdOperand (inst.op, 2))
                     shareUse (inst.c);
+
+                if (isFourierTransform (inst.op))
+                    std::erase_if (expressions, [] (const Expression& expression) { return expression.inst.op == YdspIrOp::loadStateArrayF; });
 
                 if (inst.op == YdspIrOp::storeStateArrayF || inst.op == YdspIrOp::storeStateArrayI)
                 {

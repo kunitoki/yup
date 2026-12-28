@@ -44,8 +44,24 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
         case YdspStmtKind::block:
         {
             const auto savedLocals = locals;
+            const ScopedValueSetter capture (captureLocals, true);
             lowerStatements (stmt.children);
             locals = savedLocals;
+            break;
+        }
+
+        case YdspStmtKind::fftStmt:
+        case YdspStmtKind::ifftStmt:
+        {
+            const auto* input = findState (stmt.value->text);
+            const auto* output = findState (stmt.target->text);
+            const bool inverse = stmt.kind == YdspStmtKind::ifftStmt;
+            const auto index = static_cast<int> (fn.transforms.size());
+            fn.transforms.push_back ({ inverse ? output->arraySize : input->arraySize,
+                                       fn.stateArrayByteOffset (YdspValueType::float32Type, stateArrayBase (input)),
+                                       fn.stateArrayByteOffset (YdspValueType::float32Type, stateArrayBase (output)),
+                                       inverse });
+            emitInst ({ inverse ? YdspIrOp::ifft : YdspIrOp::fft, -1, -1, -1, -1, index });
             break;
         }
 
@@ -62,8 +78,7 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
                     if (state != nullptr && (state->arraySize > 0 || ! state->structName.isEmpty()))
                         diagnostics.addError (value->location, "trace placeholders require scalar variables");
                     else if (state == nullptr && endpoint == nullptr
-                             && value->text != "sampleRate" && value->text != "samplePeriod" && value->text != "blockSize"
-                             && value->text != "pi" && value->text != "e" && value->text != "true" && value->text != "false")
+                             && std::none_of (builtinConstants.begin(), builtinConstants.end(), [&] (const auto& item) { return value->text == item.first; }))
                         diagnostics.addError (value->location, "Unknown symbol '" + value->text + "'");
                 }
                 break;
@@ -86,6 +101,31 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
 
         case YdspStmtKind::localDecl:
         {
+            const auto width = stmt.value != nullptr ? stmt.value->vectorWidth : stmt.vectorWidth;
+            if (width != 0)
+            {
+                bindVector (locals, stmt.name, width, stmt.value.get());
+                break;
+            }
+            const auto& structure = stmt.structName.isEmpty() && stmt.value != nullptr ? stmt.value->structName : stmt.structName;
+            if (structure.isNotEmpty())
+            {
+                bindStruct (locals, stmt.name, *findStructDecl (structure), stmt.value.get());
+                break;
+            }
+            if (! stmt.tupleNames.empty())
+            {
+                std::vector<int> results;
+                lowerFunctionCall (*stmt.value, &results);
+                if (results.size() != stmt.tupleNames.size())
+                {
+                    diagnostics.addError (stmt.location, "Failed to bind all function results");
+                    break;
+                }
+                for (size_t i = 0; i < results.size(); ++i)
+                    locals[stmt.tupleNames[i]] = results[i];
+                break;
+            }
             if (stmt.value != nullptr)
             {
                 const auto value = lowerExpr (*stmt.value);
@@ -119,9 +159,29 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
             break;
 
         case YdspStmtKind::returnStmt:
+            // Snapshot each result before the next expression can change its source.
+            for (size_t i = 0; i < stmt.tupleValues.size(); ++i)
+            {
+                const auto slot = (*resultSlots)[i];
+                const auto type = valueTypes[static_cast<size_t> (slot)];
+                const auto value = coerceTo (lowerExpr (*stmt.tupleValues[i]), type);
+                emitInst ({ moveOpcodeFor (type), slot, value });
+            }
+            if (stmt.returnExpr != nullptr && stmt.returnExpr->structName.isNotEmpty())
+            {
+                const auto fields = lowerStruct (*findStructDecl (stmt.returnExpr->structName), stmt.returnExpr.get());
+                for (size_t i = 0; i < fields.size(); ++i)
+                    assignLocal ((*resultSlots)[i], fields[i]);
+            }
+            else if (stmt.returnExpr != nullptr && stmt.returnExpr->vectorWidth != 0)
+            {
+                const auto lanes = lowerVector (*stmt.returnExpr);
+                for (size_t i = 0; i < resultSlots->size(); ++i)
+                    emitInst ({ YdspIrOp::movF, (*resultSlots)[i], lanes[i] });
+            }
             if (lowerFunctionReturns)
             {
-                if (stmt.returnExpr != nullptr)
+                if (stmt.returnExpr != nullptr && resultSlots == nullptr)
                 {
                     const auto value = lowerExpr (*stmt.returnExpr);
 
@@ -141,7 +201,7 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
                     returnBlocks.push_back (currentBlock);
                 }
             }
-            else if (stmt.returnExpr != nullptr)
+            else if (stmt.returnExpr != nullptr && resultSlots == nullptr)
             {
                 returnValue = lowerExpr (*stmt.returnExpr);
             }
@@ -154,6 +214,7 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
             const bool hasElse = (stmt.elseStmt != nullptr);
             const int condBlock = currentBlock;
             const int thenBlock = newBlock();
+            auto otherOutputs = lastOutputValue;
 
             currentBlock = thenBlock;
             lowerStatement (*stmt.thenStmt);
@@ -168,6 +229,7 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
                 elseBlock = newBlock();
 
                 currentBlock = elseBlock;
+                std::swap (lastOutputValue, otherOutputs);
                 lowerStatement (*stmt.elseStmt);
 
                 elseTail = currentBlock;
@@ -198,6 +260,13 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
             }
 
             currentBlock = join;
+
+            // Only the outputs that hold the same value on both paths are still known.
+            std::erase_if (lastOutputValue, [&] (const auto& entry)
+            {
+                const auto other = otherOutputs.find (entry.first);
+                return other == otherOutputs.end() || other->second != entry.second;
+            });
 
             break;
         }
@@ -233,7 +302,9 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
                                                   ? blockSizeValue
                                                   : boundValue;
 
+            forgetOutputsWrittenBy (*stmt.body);
             lowerStatement (*stmt.body);
+            forgetOutputsWrittenBy (*stmt.body);
             indexUpperBounds.erase (induction);
 
             const auto one = emitConstI (1);
@@ -261,22 +332,45 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
             break;
         }
 
+        case YdspStmtKind::cancelStmt:
         case YdspStmtKind::emitStmt:
         {
-            const auto* shape = findEventShape (stmt.shapeName);
-
-            if (shape == nullptr)
-            {
-                diagnostics.addError (stmt.location, "Unknown event shape '" + stmt.shapeName + "'");
-                break;
-            }
-
             if (! isEventHandler && sampleIndex < 0)
             {
                 diagnostics.addError (stmt.location, "emit is not allowed in init or block-mode process (only in the per-sample process body or an event handler)");
                 break;
             }
 
+            const auto endpoint = std::find_if (processor.outputEvents.begin(), processor.outputEvents.end(), [&] (const auto* output) { return output->name == stmt.endpointName; });
+            if (endpoint == processor.outputEvents.end())
+            {
+                diagnostics.addError (stmt.location, "Unknown emit target '" + stmt.endpointName + "'");
+                break;
+            }
+
+            const auto endpointIndex = static_cast<int> (endpoint - processor.outputEvents.begin());
+            const auto offsetField = static_cast<int> (offsetof (YdspEventContext, sampleOffset));
+            const auto sampleOffset = isEventHandler
+                                         ? emitInst ({ YdspIrOp::loadEventFieldI, newValue (YdspValueType::int32Type), -1, -1, -1, offsetField })
+                                         : sampleIndex;
+
+            if (stmt.kind == YdspStmtKind::cancelStmt)
+            {
+                emitInst ({ YdspIrOp::emitEvent, -1, sampleOffset, -1, -1, endpointIndex, 0.0, 0 });
+                break;
+            }
+
+            const auto* shape = findEventShape (stmt.shapeName, processor.customEventShapes);
+            if (shape == nullptr)
+            {
+                diagnostics.addError (stmt.location, "Unknown event shape '" + stmt.shapeName + "'");
+                break;
+            }
+
+            auto delay = stmt.value != nullptr ? lowerExpr (*stmt.value) : -1;
+
+            // A field can call a function that emits too, so none is staged until all of them are known.
+            std::vector<std::pair<const YdspEventFieldDesc*, int>> values;
             for (const auto& [fieldName, valueExpr] : stmt.emitFields)
             {
                 const auto* field = findEventField (*shape, fieldName);
@@ -287,15 +381,20 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
                     continue;
                 }
 
-                const auto value = coerceTo (lowerExpr (*valueExpr), field->type);
+                delay = holdAcross (delay, *valueExpr);
+                for (auto& earlier : values)
+                    earlier.second = holdAcross (earlier.second, *valueExpr);
 
+                values.emplace_back (field, coerceTo (lowerExpr (*valueExpr), field->type));
+            }
+
+            for (const auto& [field, value] : values)
                 emitInst ({ isFloatValueType (field->type) ? YdspIrOp::storeEventFieldF : YdspIrOp::storeEventFieldI,
                             -1,
                             value,
                             -1,
                             -1,
                             field->byteOffset });
-            }
 
             for (const auto& field : shape->fields)
             {
@@ -328,26 +427,8 @@ void YdspIrBuilder::lowerStatement (const YdspStmt& stmt)
                             field.byteOffset });
             }
 
-            int endpointIndex = -1;
-
-            for (size_t i = 0; i < processor.outputEvents.size(); ++i)
-            {
-                if (processor.outputEvents[i]->name == stmt.endpointName)
-                {
-                    endpointIndex = static_cast<int> (i);
-                    break;
-                }
-            }
-
-            if (endpointIndex < 0)
-            {
-                diagnostics.addError (stmt.location, "Unknown emit target '" + stmt.endpointName + "'");
-                break;
-            }
-
-            const auto sampleOffset = isEventHandler
-                                         ? emitInst ({ YdspIrOp::loadEventFieldI, newValue (YdspValueType::int32Type), -1, -1, -1, static_cast<int> (offsetof (YdspEventContext, sampleOffset)) })
-                                         : sampleIndex;
+            if (delay >= 0)
+                emitInst ({ YdspIrOp::storeEventFieldI, -1, delay, -1, -1, offsetField });
 
             emitInst ({ YdspIrOp::emitEvent, -1, sampleOffset, -1, -1, endpointIndex, 0.0, static_cast<int64_t> (shape->shape) });
 
@@ -400,6 +481,12 @@ bool YdspIrBuilder::resolveLoopBoundForStmt (const YdspStmt& stmt, YdspLoopBound
 {
     if (stmt.endExpr == nullptr)
         return false;
+
+    if (stmt.endExpr->viewSize)
+    {
+        out = { YdspLoopBoundKind::constant, resolveArrayView (*stmt.endExpr->children[0]).length };
+        return true;
+    }
 
     if (stmt.endExpr->kind == YdspExprKind::intLiteral)
     {
@@ -456,26 +543,238 @@ bool YdspIrBuilder::resolveLoopBoundForStmt (const YdspStmt& stmt, YdspLoopBound
 
 //==============================================================================
 
+int YdspIrBuilder::lowerVectorLane (const YdspExpr& base, int lane, int value)
+{
+    if (base.kind != YdspExprKind::identifier)
+        return lowerVector (base)[static_cast<size_t> (lane)];
+
+    if (const auto it = locals.find (base.text + "." + String (lane)); it != locals.end())
+    {
+        if (value >= 0)
+            assignLocal (it->second, value);
+        return it->second;
+    }
+
+    constexpr auto type = YdspValueType::float32Type;
+    if (const auto* state = findState (base.text))
+    {
+        const auto slot = stateScalarSlot (state) + lane;
+        if (value >= 0)
+            return emitInst ({ YdspIrOp::storeStateF, -1, coerceTo (value, type), -1, -1, slot });
+        return emitInst ({ YdspIrOp::loadStateF, newValue (type), slot });
+    }
+
+    diagnostics.addError (base.location, "Unknown vector '" + base.text + "'");
+    return emitConstF (0.0);
+}
+
+void YdspIrBuilder::bindVector (std::unordered_map<String, int>& destination, const String& name, int width, const YdspExpr* value)
+{
+    VectorLanes lanes {};
+    if (value != nullptr)
+        lanes = lowerVector (*value);
+    else
+        lanes.fill (emitConstF (0.0));
+    for (int i = 0; i < width; ++i)
+        destination[name + "." + String (i)] = emitInst ({ YdspIrOp::movF, newValue (YdspValueType::float32Type), lanes[static_cast<size_t> (i)] });
+}
+
+YdspIrBuilder::VectorLanes YdspIrBuilder::lowerVector (const YdspExpr& expr)
+{
+    constexpr auto type = YdspValueType::float32Type;
+    const auto width = static_cast<size_t> (expr.vectorWidth);
+    VectorLanes lanes {};
+    if (expr.kind == YdspExprKind::identifier)
+    {
+        for (size_t i = 0; i < width; ++i)
+            lanes[i] = lowerVectorLane (expr, static_cast<int> (i));
+    }
+    else if (expr.kind == YdspExprKind::call && expr.functionIndex >= 0)
+    {
+        std::vector<int> results;
+        lowerFunctionCall (expr, &results);
+        std::copy (results.begin(), results.end(), lanes.begin());
+    }
+    else if (expr.kind == YdspExprKind::call)
+    {
+        // Snapshot arguments before later calls or a whole-vector assignment can change them.
+        for (size_t i = 0; i < expr.children.size(); ++i)
+        {
+            const auto value = coerceTo (lowerExpr (*expr.children[i]), type);
+            lanes[i] = emitInst ({ YdspIrOp::movF, newValue (type), value });
+        }
+        if (expr.children.size() == 1)
+            lanes.fill (lanes[0]);
+    }
+    else if (expr.kind == YdspExprKind::unary)
+    {
+        lanes = lowerVector (*expr.children[0]);
+        for (size_t i = 0; i < width; ++i)
+            lanes[i] = emitInst ({ YdspIrOp::negF, newValue (type), lanes[i] });
+    }
+    else
+    {
+        lanes = lowerVector (*expr.children[0]);
+        const auto rhs = lowerVector (*expr.children[1]);
+        const auto op = expr.op == YdspOperator::add ? YdspIrOp::addF
+                      : expr.op == YdspOperator::sub ? YdspIrOp::subF
+                      : expr.op == YdspOperator::mul ? YdspIrOp::mulF : YdspIrOp::divF;
+        for (size_t i = 0; i < width; ++i)
+            lanes[i] = emitBinary (op, type, lanes[i], rhs[i]);
+    }
+    return lanes;
+}
+
+void YdspIrBuilder::bindStruct (std::unordered_map<String, int>& destination, const String& name, const YdspStructDecl& structure, const YdspExpr* value)
+{
+    const auto fields = lowerStruct (structure, value);
+    const auto& leaves = processor.scalarFields (structure);
+    for (size_t i = 0; i < fields.size(); ++i)
+        destination[name + "." + leaves[i].name] = fields[i];
+}
+
+std::vector<int> YdspIrBuilder::lowerStruct (const YdspStructDecl& structure, const YdspExpr* value)
+{
+    std::vector<int> fields;
+    const auto& leaves = processor.scalarFields (structure);
+    fields.reserve (leaves.size());
+    if (value != nullptr && value->kind == YdspExprKind::call && value->functionIndex >= 0)
+    {
+        lowerFunctionCall (*value, &fields);
+        return fields;
+    }
+
+    const bool indexed = value != nullptr && value->kind == YdspExprKind::index;
+    const auto index = indexed ? lowerExpr (*value->children[1]) : -1;
+    const auto* source = indexed ? value->children[0].get() : value;
+    const auto path = source != nullptr ? dottedPathOf (*source) : String();
+    if (source != nullptr && source->kind == YdspExprKind::member && path.isEmpty())
+    {
+        const auto& parent = *source->children[0];
+        const auto slots = lowerStruct (*findStructDecl (parent.structName), &parent);
+        const auto offset = static_cast<size_t> (source->integer);
+        if (offset + leaves.size() > slots.size())
+            return {};
+        return { slots.begin() + offset, slots.begin() + offset + leaves.size() };
+    }
+
+    const bool constructing = source != nullptr && source->kind == YdspExprKind::call;
+    const auto& inputs = constructing ? structure.fields : leaves;
+    for (size_t i = 0; i < inputs.size(); ++i)
+    {
+        const auto& field = inputs[i];
+        if (field.structName.isNotEmpty())
+        {
+            const auto child = lowerStruct (*findStructDecl (field.structName), source->children[i].get());
+            if (child.empty())
+                return {};
+            fields.insert (fields.end(), child.begin(), child.end());
+            continue;
+        }
+        const auto type = toStorageType (field.type);
+        int initial;
+        if (source == nullptr)
+            initial = isFloatValueType (type) ? emitConstFFor (0.0, type) : emitConstIFor (0, type);
+        else if (constructing)
+            initial = coerceTo (lowerExpr (*source->children[i]), type);
+        else if (const auto it = locals.find (path + "." + field.name); it != locals.end())
+            initial = it->second;
+        else
+        {
+            const auto* state = findState (source->text);
+            const auto entry = layout.structFieldBases.find ({ state, static_cast<int> (i) });
+            if (entry == layout.structFieldBases.end())
+            {
+                diagnostics.addError (source->location, "Cannot resolve struct field '" + field.name + "'");
+                return {};
+            }
+            const auto base = entry->second;
+            initial = indexed ? emitCheckedMemory (isFloatValueType (type) ? YdspIrOp::loadStateArrayF : YdspIrOp::loadStateArrayI,
+                                                   type, base, index, emitConstI (state->arraySize))
+                              : emitInst ({ isFloatValueType (type) ? YdspIrOp::loadStateF : YdspIrOp::loadStateI, newValue (type), base });
+        }
+        fields.push_back (emitInst ({ moveOpcodeFor (type), newValue (type), initial }));
+    }
+    return fields;
+}
+
+void YdspIrBuilder::assignLocal (int slot, int value)
+{
+    const auto type = valueTypes[static_cast<size_t> (slot)];
+    emitInst ({ moveOpcodeFor (type), slot, coerceTo (value, type) });
+    intConstPayloads.erase (slot);
+    floatConstPayloads.erase (slot);
+    indexUpperBounds.erase (slot);
+    forgetOutputsHeldIn (slot);
+}
+
+void YdspIrBuilder::forgetOutputsHeldIn (int reg)
+{
+    std::erase_if (lastOutputValue, [reg] (const auto& entry) { return entry.second == reg; });
+}
+
+void YdspIrBuilder::forgetOutputsWrittenBy (const YdspStmt& stmt)
+{
+    const auto writes = [&] (const String& name)
+    {
+        std::unordered_set<int> visited;
+        return detail::stmtWritesArrayThroughCalls (stmt, name, processor.decl->functions, visited);
+    };
+
+    std::erase_if (lastOutputValue, [&] (const auto& output)
+    {
+        if (writes (processor.outputStreams[output.first]->name))
+            return true;
+
+        for (const auto& [name, reg] : locals)
+            if (reg == output.second && writes (name.upToFirstOccurrenceOf (".", false, false)))
+                return true;
+
+        for (const auto& [state, reg] : stateRegs)
+            if (reg == output.second && writes (state->name))
+                return true;
+
+        return false;
+    });
+}
+
 void YdspIrBuilder::lowerAssignment (const YdspStmt& stmt)
 {
     const auto& target = *stmt.target;
-    const auto value = lowerExpr (*stmt.value);
+    if (stmt.value->vectorWidth != 0)
+    {
+        const auto lanes = lowerVector (*stmt.value);
+        for (int i = 0; i < stmt.value->vectorWidth; ++i)
+            lowerVectorLane (target, i, lanes[static_cast<size_t> (i)]);
+        return;
+    }
+    if (stmt.value->structName.isNotEmpty())
+    {
+        // Snapshot all fields before updating any of them, e.g. p = Pair (p.y, p.x).
+        const auto& structure = *findStructDecl (stmt.value->structName);
+        const auto fields = lowerStruct (structure, stmt.value.get());
+        const auto& leaves = processor.scalarFields (structure);
+        const auto path = dottedPathOf (target);
+        for (size_t i = 0; i < fields.size(); ++i)
+            assignLocal (lowerIdentifier (path + "." + leaves[i].name, target.location), fields[i]);
+        return;
+    }
+    const auto value = holdAcross (lowerExpr (*stmt.value), target);
+
+    if (target.kind == YdspExprKind::index && target.children[0]->vectorWidth != 0)
+    {
+        lowerVectorLane (*target.children[0], static_cast<int> (target.integer), value);
+        return;
+    }
+
+    if (const auto it = locals.find (dottedPathOf (target)); it != locals.end())
+    {
+        assignLocal (it->second, value);
+        return;
+    }
 
     if (target.kind == YdspExprKind::identifier)
     {
-        const auto it = locals.find (target.text);
-
-        if (it != locals.end())
-        {
-            const auto localType = valueTypes[static_cast<size_t> (it->second)];
-            const auto coerced = coerceTo (value, localType);
-            emitInst ({ moveOpcodeFor (localType), it->second, coerced });
-            intConstPayloads.erase (it->second);
-            floatConstPayloads.erase (it->second);
-            indexUpperBounds.erase (it->second);
-            return;
-        }
-
         if (const auto* endpoint = findEndpoint (target.text))
         {
             const auto endpointType = toStorageType (endpoint->type);
@@ -523,7 +822,7 @@ void YdspIrBuilder::lowerAssignment (const YdspStmt& stmt)
     if (target.kind == YdspExprKind::index)
     {
         const auto& base = *target.children[0];
-        const auto index = lowerExpr (*target.children[1]);
+        const auto index = holdAcross (lowerExpr (*target.children[1]), base);
 
         if (base.kind == YdspExprKind::member)
         {
@@ -533,7 +832,7 @@ void YdspIrBuilder::lowerAssignment (const YdspStmt& stmt)
             if (resolveStructFieldLayout (base, structBase, stride, instanceIndex, structType, fieldLength, instanceCount))
             {
                 emitCheckedMemory (isFloatValueType (structType) ? YdspIrOp::storeStateArrayF : YdspIrOp::storeStateArrayI,
-                                   structType, structBase, index, emitConstI (fieldLength), coerceTo (value, structType), instanceIndex, instanceCount, stride);
+                                   structType, structBase, index, emitConstI (fieldLength), coerceTo (value, structType), instanceIndex, emitConstI (instanceCount), emitConstI (stride));
                 return;
             }
 

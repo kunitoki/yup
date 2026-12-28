@@ -23,6 +23,8 @@
 
 #include <yup_dsp_jit/yup_dsp_jit.h>
 
+#include "yup_YdspAllocationCounter.h"
+
 using namespace yup;
 
 namespace
@@ -180,12 +182,72 @@ TEST (YdspBundleTests, RejectsOldLanguageVersionWithParameterMigrationDiagnostic
     ASSERT_EQ ('E', data[25]);
     ASSERT_EQ ('T', data[26]);
     ASSERT_EQ ('A', data[27]);
-    ASSERT_EQ (4, data[32]);
+    ASSERT_EQ (YdspBundle::languageVersion, data[32]);
     data[32] = 2;
 
     const auto loaded = YdspBundle::loadFromMemoryBlock (bytes);
     ASSERT_TRUE (loaded.failed());
     EXPECT_TRUE (loaded.getErrorMessage().contains ("'input value' has been replaced by 'input parameter'"));
+}
+
+TEST (YdspBundleTests, EveryStandardModuleImportsWithoutFiles)
+{
+    YdspCompiler compiler;
+    const auto modules = YdspCompiler::getStandardLibraryModules();
+    ASSERT_FALSE (modules.isEmpty());
+    for (const auto& name : modules)
+    {
+        SCOPED_TRACE (name.toStdString());
+        const auto source = "import " + name + " as lib;\n" + simplePatch;
+        EXPECT_TRUE (compiler.validate (source).wasOk()) << compiler.getDiagnostics().toString();
+    }
+}
+
+TEST_F (YdspBundleArtifactTests, StandardLibraryRoundTripUsesOnlyReachableModules)
+{
+    YdspCompiler compiler;
+    const auto compiled = compiler.compileBundle (R"YDSP(
+        import std.math.Ranges as ranges;
+        processor Gain {
+            input stream in;
+            output stream out;
+            process { out = ranges.mapLinear (in, 0.0, 1.0, 0.0, 2.0); }
+        }
+        graph Main { node g = Gain; input g.in; output g.out; }
+    )YDSP", allTargets());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    MemoryBlock bytes;
+    ASSERT_TRUE (compiled.getReference().saveToMemoryBlock (bytes).wasOk());
+    auto loaded = YdspBundle::loadFromMemoryBlock (bytes);
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+    const auto& sources = loaded.getReference().getSources();
+    ASSERT_EQ (2u, sources.size());
+    EXPECT_EQ (YdspCompiler::getStandardLibrarySource ("std.math.Ranges"), sources[1].source);
+    auto graph = loaded.getReference().instantiate();
+    ASSERT_TRUE (graph.wasOk()) << graph.getErrorMessage();
+    expectGain (*graph.getReference(), 2.0f);
+}
+
+TEST (YdspBundleTests, RejectsPreviousLanguageAndRuntimeAndNativeContexts)
+{
+    YdspCompiler compiler;
+    auto compiled = compiler.compileBundle (simplePatch, {});
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    MemoryBlock bytes;
+    ASSERT_TRUE (compiled.getReference().saveToMemoryBlock (bytes).wasOk());
+    ASSERT_GE (bytes.getSize(), 44u);
+    auto* data = static_cast<uint8*> (bytes.getData());
+    // META language, runtime ABI and native ABI.
+    for (const auto offset : { 32, 36, 40 })
+    {
+        const auto current = data[offset];
+        data[offset] = static_cast<uint8> (current - 1);
+        const auto loaded = YdspBundle::loadFromMemoryBlock (bytes);
+        ASSERT_TRUE (loaded.failed());
+        EXPECT_TRUE (loaded.getErrorMessage().contains ("runtime ABI"));
+        EXPECT_TRUE (loaded.getErrorMessage().contains ("regenerate"));
+        data[offset] = current;
+    }
 }
 
 TEST (YdspBundleTests, StoresImportedSourceClosure)
@@ -278,6 +340,59 @@ TEST_F (YdspBundleArtifactTests, EmitsShortCircuitBranchesForEveryTarget)
     ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
     EXPECT_EQ (6u, compiled.getReference().getNativeArtifacts().size());
     EXPECT_EQ (2u, compiled.getReference().getWasmModules().size());
+}
+
+TEST_F (YdspBundleArtifactTests, RestoresMultipleTransformSizesBeforeFirstCallback)
+{
+    const auto source = R"YDSP(
+        processor P {
+            output stream out;
+            state float a[64], b[256], small[128], large[512];
+            process {
+                a[0] = 1.0;
+                b[1] = 2.0;
+                fft (a, small);
+                fft (b, large);
+                small[0] = 0.0;
+                large[256] = 0.0;
+                ifft (large, b);
+                ifft (small, a);
+                out = a[0] + b[1];
+            }
+        }
+        graph Main { node p = P; output p.out; }
+    )YDSP";
+    YdspCompiler compiler;
+    auto compiled = compiler.compileBundle (source, allTargets());
+    ASSERT_TRUE (compiled.wasOk()) << compiler.getDiagnostics().toString();
+    MemoryBlock bytes;
+    ASSERT_TRUE (compiled.getReference().saveToMemoryBlock (bytes).wasOk());
+    auto loaded = YdspBundle::loadFromMemoryBlock (bytes);
+    ASSERT_TRUE (loaded.wasOk()) << loaded.getErrorMessage();
+    auto instance = loaded.getReference().instantiate();
+    ASSERT_TRUE (instance.wasOk()) << instance.getErrorMessage();
+    auto& graph = *instance.getReference();
+    ASSERT_TRUE (graph.prepare (48000.0, 1).wasOk());
+    ASSERT_TRUE (graph.prewarmKernels().wasOk());
+
+    float sample = 0.0f;
+    YdspOutputBuffer outputs[] { Span<float> (&sample, 1) };
+    const YdspProcessRequest request { {}, outputs, 1 };
+    for (int pass = 0; pass < 2; ++pass)
+    {
+#if YUP_ENABLE_ALLOCATION_HOOKS
+        yup::test::YdspAllocationCounter allocations;
+        allocations.start();
+#endif
+        const auto result = graph.process (request);
+#if YUP_ENABLE_ALLOCATION_HOOKS
+        const auto count = allocations.stop();
+        EXPECT_EQ (0u, count);
+#endif
+        ASSERT_EQ (YdspProcessResult::ok, result);
+        EXPECT_NEAR (sample, 3.0f - 1.0f / 64 - 2.0f / 256, 1.0e-5f);
+        graph.reset();
+    }
 }
 
 TEST_F (YdspBundleArtifactTests, PreservesExactIntegerLiteralsThroughSerialization)

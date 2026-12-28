@@ -18,6 +18,59 @@
 # ==============================================================================
 
 #==============================================================================
+# Module resources are header-only so an optional module feature can omit
+# both the lookup table and the data simply by not including the header.
+function (_yup_module_bundle_resources module_name module_path)
+    file (REAL_PATH "${module_path}" root)
+    set (files "")
+    foreach (item IN LISTS ARGN)
+        if (IS_ABSOLUTE "${item}" OR item MATCHES "(^|/)\\.\\.(/|$)" OR NOT EXISTS "${module_path}/${item}")
+            _yup_message (FATAL_ERROR "${module_name}: expected an existing module-relative bundled resource: ${item}")
+        endif()
+        if (IS_DIRECTORY "${module_path}/${item}")
+            file (GLOB_RECURSE contents CONFIGURE_DEPENDS RELATIVE "${module_path}" "${module_path}/${item}/*")
+            list (FILTER contents EXCLUDE REGEX "(^|/)\\.")
+            list (APPEND files ${contents})
+        else()
+            cmake_path (NORMAL_PATH item)
+            list (APPEND files "${item}")
+        endif()
+    endforeach()
+    list (REMOVE_DUPLICATES files)
+    if (NOT files)
+        _yup_message (FATAL_ERROR "${module_name}: bundledResources contains no files")
+    endif()
+
+    set (include_dir "${CMAKE_CURRENT_BINARY_DIR}/yup_generated")
+    set (output "${include_dir}/yup_module_resources/${module_name}.h")
+    set (header "#pragma once\n#include <cstddef>\n#include <cstdint>\n\nnamespace yup::bundled::${module_name}\n{\n")
+    string (APPEND header "struct Resource { const char* path; const std::uint8_t* data; std::size_t size; };\n")
+    set (entries "")
+    set (index 0)
+    foreach (path IN LISTS files)
+        set (file "${module_path}/${path}")
+        file (REAL_PATH "${file}" resolved)
+        cmake_path (IS_PREFIX root "${resolved}" NORMALIZE inside)
+        if (NOT inside OR path MATCHES "[\"\\\\\r\n]")
+            _yup_message (FATAL_ERROR "${module_name}: invalid bundled resource path: ${path}")
+        endif()
+        set_property (DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
+        file (SIZE "${file}" size)
+        if (size)
+            _yup_file_to_byte_array ("${file}" bytes)
+        else()
+            set (bytes "0")
+        endif()
+        string (APPEND header "inline constexpr std::uint8_t data${index}[] = { ${bytes} };\n")
+        string (APPEND entries "    { \"${path}\", data${index}, ${size} },\n")
+        math (EXPR index "${index} + 1")
+    endforeach()
+    string (APPEND header "inline constexpr Resource files[] = {\n${entries}};\n}\n")
+    file (CONFIGURE OUTPUT "${output}" CONTENT "@header@" @ONLY)
+    target_include_directories (${module_name} INTERFACE "${include_dir}")
+endfunction()
+
+#==============================================================================
 # Embeds files into an OBJECT library that can be linked into a target, as byte
 # arrays declared by a generated header.
 #

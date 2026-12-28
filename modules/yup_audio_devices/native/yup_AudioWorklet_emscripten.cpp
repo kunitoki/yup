@@ -20,6 +20,11 @@
 */
 
 // clang-format off
+// Worklets may expose performance.now() without the timeOrigin used by emscripten_get_now().
+EM_JS (double, yupAudioWorkletNow, (), {
+    return globalThis.performance && typeof performance.now === 'function' ? performance.now() : -1;
+});
+
 EM_JS (void, yupAudioWorkletConnectMicrophone, (EMSCRIPTEN_AUDIO_WORKLET_NODE_T nodeHandle, EMSCRIPTEN_WEBAUDIO_T contextHandle, int numChannels), {
     var node = emscriptenGetAudioObject (nodeHandle);
     var audioContext = emscriptenGetAudioObject (contextHandle);
@@ -193,6 +198,7 @@ public:
         isRunning = false;
         callback.store (nullptr, std::memory_order_release);
         underruns = 0;
+        displayedDevice = this;
 
         EM_ASM ({ Module.yupAudioContext = emscriptenGetAudioObject ($0);
         }, context);
@@ -223,6 +229,9 @@ public:
 
             activeNodeGeneration.store (0, std::memory_order_release);
 
+            if (displayedDevice == this)
+                displayedDevice = nullptr;
+
             if (audioWorkletNode != 0)
             {
                 yupAudioWorkletDisconnectMicrophone (audioWorkletNode);
@@ -235,11 +244,15 @@ public:
 
             EM_ASM ({
                 if (Module.yupAudioContext === emscriptenGetAudioObject ($0))
+                {
                     Module.yupAudioContext = null;
+                    Module.yupAudioStats = null;
+                }
             },
                     context);
 
             audioWorkletNode = {};
+            pendingTasks.clear();
 
             isDeviceOpen = false;
             callback.store (nullptr, std::memory_order_release);
@@ -303,6 +316,9 @@ public:
 
         if (oldCallback != nullptr)
             oldCallback->audioDeviceStopped();
+
+        callbackLoad = -1.0f;
+        peakLoad = -1.0f;
     }
 
     bool isPlaying() override { return isRunning; }
@@ -342,6 +358,48 @@ public:
 
     int getXRunCount() const noexcept override { return underruns; }
 
+    void reportCallbackLoad (double elapsedMs, int samples, double averageLoad)
+    {
+        const auto load = static_cast<float> (elapsedMs * actualSampleRate / (1000.0 * samples));
+        auto peak = peakLoad.load (std::memory_order_relaxed);
+        while (load > peak && ! peakLoad.compare_exchange_weak (peak, load, std::memory_order_relaxed))
+        {
+        }
+
+        callbackLoad.store (static_cast<float> (averageLoad), std::memory_order_relaxed);
+    }
+
+    static void pollStats()
+    {
+        if (auto* device = displayedDevice)
+        {
+            const auto peak = device->peakLoad.exchange (-1.0f);
+            EM_ASM ({
+                Module.yupAudioStats = ({ blockSize: $0, load: $1, peak: $2 });
+            }, device->actualBufferSize, device->callbackLoad.load(), peak);
+        }
+    }
+
+    bool postTask (std::function<void()> task)
+    {
+        if (! isDeviceOpen || ! task)
+            return false;
+
+        if (workletState != WorkletState::ready)
+        {
+            pendingTasks.push_back (std::move (task));
+            return true;
+        }
+
+        auto message = std::make_unique<std::function<void()>> (std::move (task));
+        emscripten_audio_worklet_post_function_vi (context, [] (int address)
+        {
+            std::unique_ptr<std::function<void()>> callback (reinterpret_cast<std::function<void()>*> (address));
+            (*callback)();
+        }, reinterpret_cast<int> (message.release()));
+        return true;
+    }
+
     //==============================================================================
     static const char* const audioWorkletTypeName;
 
@@ -361,6 +419,10 @@ private:
     void audioWorkletProcessorCreated()
     {
         workletState = WorkletState::ready;
+
+        for (auto& task : pendingTasks)
+            postTask (std::move (task));
+        pendingTasks.clear();
 
         if (isDeviceOpen)
             createWorkletNode();
@@ -501,7 +563,7 @@ private:
     //==============================================================================
     uint64_t expectedElapsedAudioSamples = 0;
     uint64_t audioFramesElapsed = 0;
-    int underruns = 0;
+    std::atomic<int> underruns { 0 };
     bool firstCallback = false;
 
     void calculateXruns (uint32_t numSamples)
@@ -541,7 +603,12 @@ private:
     EMSCRIPTEN_WEBAUDIO_T context {};
     EMSCRIPTEN_AUDIO_WORKLET_NODE_T audioWorkletNode {};
 
+    // Only the browser thread selects and polls the device matching Module.yupAudioContext.
+    inline static AudioWorkletAudioIODevice* displayedDevice = nullptr;
+    std::atomic<float> callbackLoad { -1.0f }, peakLoad { -1.0f };
+
     WorkletState workletState = WorkletState::idle;
+    std::vector<std::function<void()>> pendingTasks;
     std::vector<std::unique_ptr<RenderTarget>> renderTargets;
     uint32 nodeGeneration = 0;
     std::atomic<uint32> activeNodeGeneration { 0 };
@@ -571,6 +638,17 @@ private:
 };
 
 const char* const AudioWorkletAudioIODevice::audioWorkletTypeName = "Audio Worklet";
+
+extern "C" void EMSCRIPTEN_KEEPALIVE yupPollAudioStats()
+{
+    AudioWorkletAudioIODevice::pollStats();
+}
+
+bool postToAudioWorklet (AudioIODevice& device, std::function<void()> task)
+{
+    auto* worklet = dynamic_cast<AudioWorkletAudioIODevice*> (&device);
+    return worklet != nullptr && worklet->postTask (std::move (task));
+}
 
 //==============================================================================
 struct AudioWorkletAudioIODeviceType final : public AudioIODeviceType

@@ -84,22 +84,53 @@ public:
 
         On wasm targets each JS realm (the main thread, and the audio-worklet
         thread, which is its own realm) instantiates its own copy of the
-        generated kernels. This call registers every kernel in the current
-        realm up front, so the first audio block does not pay the one-time
-        instantiation cost. It is idempotent (kernels already registered are
-        left untouched) and a no-op on desktop, where kernels are native code
-        and are always invoked directly.
+        generated kernels. prepare() registers them in its own realm. Call
+        this in any other realm before processing, outside the audio callback.
+        It is idempotent and a no-op on desktop.
 
-        @warning This is a no-op on anything else than Emscripten/WebAssembly.
+        @returns success or a description of the first registration failure.
     */
-    void prewarmKernels();
+    Result prewarmKernels() const;
+
+    /** Releases this graph's WebAssembly instances in the calling realm only.
+        Call outside rendering when retiring a graph from a worklet that will
+        outlive it. The graph retains its state and module bytes. Call
+        prewarmKernels() before resuming in that realm. No-op for native code. */
+    void releaseKernelsInCurrentRealm() const noexcept;
+
+    /** Binds slot zero. See the indexed bindSample() overload. */
+    Result bindSample (const AudioBuffer<float>& source, double sourceRate) { return bindSample (0, source, sourceRate); }
+
+    /** Copies a nonempty buffer for readSample() in every node and voice.
+
+        Slots are zero-based. Append at the next free slot or replace an
+        existing slot without affecting other samples. Gaps are rejected.
+
+        Call on the control thread with processing stopped. The binding survives
+        prepare() and reset(); bind before either to make it available to init.
+        The source rate in Hz must be finite and positive as a float, and the
+        total sample count must fit int32. Invalid arguments leave the previous
+        binding unchanged. No source storage is retained.
+    */
+    Result bindSample (int slot, const AudioBuffer<float>& source, double sourceRate);
+
+    /** Copies planar audio from the host into an existing or next free slot.
+        Each channel must point to at least `frames` consecutive floats. Channels
+        may refer to the slot's current audio, which remains valid until the copy
+        completes. Successful replacement invalidates pointers to that audio.
+        No pointer is retained. The same rate, size and threading rules apply as
+        for AudioBuffer.
+    */
+    Result bindSample (int slot, std::span<const float* const> channels, int frames, double sourceRate);
 
     /** Preallocates all state, buffer and parameter memory.
 
         Must be called before process() (once per sample rate / block size).
         Sample rate must be finite and positive, including at each node's
         processing rate after conversion to float. Block size and all event
-        capacities must be positive. Invalid arguments leave the graph unchanged.
+        capacities must be positive. The output reservation must fit a MidiBuffer.
+        Successful preparation clears DSP state, held notes and scheduled events.
+        Invalid arguments leave the graph unchanged.
         Call only while processing and control access are stopped.
 
         @param maxEventsPerVoicePerBlock  fixed capacity of each voice's
@@ -108,9 +139,11 @@ public:
             thread).
         @param maxAutomationPerNodePerBlock  fixed capacity of each node's
             per-block pending-automation queue (same overflow semantics).
-        @param maxOutputEventsPerBlock  fixed capacity of each node's
-            per-block output-event queue; overflowing `emit`s are dropped and
-            counted in getDroppedOutputEventCount() (same overflow semantics).
+        @param maxOutputEventsPerBlock  fixed capacity of each node's per-block
+            `emit` and `cancel` queue and, separately, its pending delayed sends
+            and latency tails. Overflow counts in getDroppedOutputEventCount().
+        @param maxScheduledEvents  graph-wide capacity for future input events
+            across blocks. Preparing again clears the schedule.
 
         @returns success, or a descriptive validation failure. Existing calls
                  may ignore this result, but hosts should check it.
@@ -119,24 +152,69 @@ public:
                     int maxBlockSize,
                     int maxEventsPerVoicePerBlock = 64,
                     int maxAutomationPerNodePerBlock = 32,
-                    int maxOutputEventsPerBlock = 32);
+                    int maxOutputEventsPerBlock = 32,
+                    int maxScheduledEvents = 128);
 
     /** Re-runs the patch's init/reset sequence.
 
+        Does nothing until prepare() has succeeded at least once.
         Zeroes every node's state memory and re-executes the processors' one-shot
         init kernels (in topological order), restoring the patch to its freshly
-        prepared state. Parameter values are left untouched. Safe to call between
-        process() blocks (not from the realtime audio thread).
+        prepared state. Clears scheduled events but retains parameter values.
+        Safe to call between process() blocks (not from the realtime audio thread).
     */
     void reset();
+
+    /** Schedules a MIDI channel message on a graph input, copying it without
+        allocation. delaySamples counts host samples from the next process()
+        block, independent of transport; zero means its first frame. Events at
+        the end of a block wait for the next one. Validation failures and
+        zero-length blocks do not advance the schedule.
+
+        Before voice allocation, equal-time scheduled events run in insertion
+        order, then request MIDI in input order, then note events, then UMP.
+        Returns a nonzero cancellation ID, or zero if unprepared, invalid or
+        full. Only overflow increments getDroppedEventCount(). Per-voice limits
+        still apply at delivery. Use all scheduling methods exclusively between
+        process() calls, on the processing thread. */
+    uint64 scheduleEvent (int eventInputIndex, const MidiMessage& message, int64 delaySamples) noexcept;
+
+    /** Schedules an identified note with the same rules as MIDI. The delay
+        replaces the note's sampleOffset; its noteId is not a cancellation ID. */
+    uint64 scheduleEvent (const YdspNoteEvent& note, int64 delaySamples) noexcept;
+
+    /** Removes a pending event. Returns false for an unknown or expired ID. */
+    bool cancelScheduledEvent (uint64 id) noexcept;
+
+    /** Cancels all future inputs without releasing notes already sounding. */
+    void clearScheduledEvents() noexcept { scheduledEvents.clear(); }
+
+    /** Copies explicitly persistent state from a compatible prepared graph.
+        Call between blocks with exclusive access to both graphs. The sample
+        rate, latency and complete set of qualified slot names, types and sizes
+        must match. Returns false without writing if incompatible, unprepared
+        or there are no persistent slots. Does not transfer controls or voices.
+        Allocation-free, bounded by 256 slots and 64 KiB of data. */
+    bool transferPersistentStateFrom (const YdspAudioGraph& source) noexcept;
 
     /** Processes one block described by non-owning request spans.
 
         Stream buffers follow declaration order and must match each endpoint's
         type and hold at least request.numSamples elements. Event inputs follow
         getEventInputName() order; missing entries or null buffers carry no MIDI.
-        Each input is routed only to explicitly connected nodes. Optional
-        midiOut collects latency-compensated graph output events.
+        Optional noteEvents address individual notes by positive ID per input,
+        sorted by nondecreasing in-block sample offset. They bypass MIDI tracking.
+        Each input is routed only to explicitly connected nodes. Framed SysEx
+        in eventInputs carries up to 16 seven-bit data bytes. Malformed and
+        oversized messages are dropped, not truncated. Optional umpEvents
+        address the same inputs in nondecreasing host frame order. midiOut
+        collects MIDI including SysEx; umpOut receives raw Universal MIDI
+        Packets. Both outputs are latency compensated.
+        All nodes and event handlers start with request.transport, defaulting
+        to 120 BPM, stopped, 4/4 and zero positions. Each transportChanges entry
+        replaces that snapshot before events at its offset. When playing,
+        timeline positions advance from the latest snapshot in host time
+        without wrapping at the reported loop end.
 
         Validation completes before consuming parameter updates or changing
         state, event queues, counters or output buffers. Invalid requests return
@@ -144,12 +222,17 @@ public:
         prepare() must have succeeded, including for zero-length requests.
 
         Automation requires valid float32 slots and offsets within the block.
-        Slots driving rate-converted nodes return unsupportedAutomation; use
-        block-boundary setters for those nodes. Event queue capacity overflow
+        Oversampled nodes apply steps before the first sub-sample of the
+        specified host frame. Slots driving undersampled nodes return
+        unsupportedAutomation unless request.allowQuantizedAutomation is set.
+        Event queue capacity overflow
         during a valid call still drops excess events and increments counters.
 
         @param request storage must remain valid for the synchronous call
-        @returns ok on success, or a validation error with no side effects
+        @returns ok on success, or a validation error with no side effects.
+                 Missing wasm kernels return notPrepared before rendering.
+                 A wasm trap returns kernelFailed after potentially changing
+                 state and outputs: discard the block and reset the graph.
     */
     YdspProcessResult process (const YdspProcessRequest& request);
 
@@ -182,7 +265,9 @@ public:
         when its processor declares a `state int x [[ role: voiceActivity ]]`
         flag, that flag currently reads 0, and the voice's key is not held. A
         processor that declares no such flag never sleeps a voice, so this
-        returns its full voice count. Returns 0 for an unknown node name.
+        returns its full voice count. Rate-changed nodes also stay awake to
+        maintain their converter state. A bank containing such a member
+        reports its full count. Returns 0 for an unknown node name.
 
         Useful as a voice meter, and the observable side of the voice-skipping
         optimization: this shares the scheduler's predicate exactly, so the
@@ -205,6 +290,9 @@ public:
 
     /** Returns the number of event inputs declared by the graph. */
     int getEventInputCount() const noexcept;
+
+    /** Returns whether the graph routes events to the host. */
+    bool hasEventOutput() const noexcept { return routesEventsToHost; }
 
     /** Returns the name of the event input at the given index (declaration
         order), or an empty string when the index is out of range. */
@@ -234,7 +322,7 @@ public:
     int getParameterSlot (StringRef qualifiedName) const noexcept;
 
     /** Returns whether a slot accepts sample-accurate float32 automation.
-        False for invalid/non-float32 slots or any slot driving a rate-converted
+        False for invalid/non-float32 slots or any slot driving an undersampled
         node. Resolve this capability on the control thread before scheduling. */
     bool supportsSampleAccurateAutomation (int slot) const noexcept;
 
@@ -289,7 +377,7 @@ public:
         Invalid slots are ignored. This overload performs no name lookup or allocation. */
     void setDoubleParameterBySlot (int slot, double value);
 
-    /** Returns the last published int64 parameter snapshot, or 0 when missing.
+    /** Returns the last published integer or boolean snapshot, or 0 when missing.
         Threading and publication semantics are the same as getParameter(). */
     int64_t getIntParameter (StringRef qualifiedName) const noexcept;
 
@@ -297,7 +385,8 @@ public:
         Invalid slots return zero. This overload performs no name lookup or allocation. */
     int64_t getIntParameterBySlot (int slot) const noexcept;
 
-    /** Sets an int64 parameter value (no-op for non-int64 parameters).
+    /** Sets an integer or boolean parameter (no-op for floating-point parameters).
+        Values saturate to the int32 range for int32 controls. Nonzero means true.
         Queued and applied at the start of the next process() call, like
         setParameter(); safe to call concurrently with process(). */
     void setIntParameter (StringRef qualifiedName, int64_t value);
@@ -343,7 +432,7 @@ public:
         Invalid or mismatched slots return zero. No name lookup or allocation. */
     double getDoubleOutputValueBySlot (int slot) const noexcept;
 
-    /** Returns the last published int64 meter snapshot, or 0 when missing. */
+    /** Returns the last published integer or boolean meter snapshot, or 0 when missing. */
     int64_t getIntOutputValue (StringRef qualifiedName) const noexcept;
 
     /** Slot-based getIntOutputValue(), returning the last published value.
@@ -351,8 +440,8 @@ public:
     int64_t getIntOutputValueBySlot (int slot) const noexcept;
 
     //==============================================================================
-    /** Returns the number of MIDI/automation events dropped so far because a
-        per-voice or per-node per-block queue overflowed its fixed capacity.
+    /** Returns the number of dropped input events, including malformed or
+        oversized SysEx and scheduling, per-voice or per-node queue overflow.
 
         The host may log this count to warn the user that the patch is being
         fed more events than it can handle. The count is reset to 0 on prepare()
@@ -363,9 +452,9 @@ public:
     */
     uint64_t getDroppedEventCount() const noexcept;
 
-    /** Returns the number of `emit`ted output events dropped so far because a
-        node's per-block output-event queue overflowed its fixed capacity
-        (`maxOutputEventsPerBlock` on prepare()).
+    /** Returns the number of output commands and sends dropped so far because
+        of a negative delay, invalid SysEx, exhausted UMP output storage or a
+        full command or pending queue (`maxOutputEventsPerBlock` on prepare()).
 
         Unlike getDroppedEventCount(), which reads one graph-wide counter,
         this sums each node's own counter, since every node owns its output-
@@ -411,7 +500,8 @@ public:
     size_t getScratchMemorySizeBytes() const noexcept;
 
     //==============================================================================
-    /** Returns the optimizer's worst-case execution report. */
+    /** Returns the graph's structural report, with limits and buffer sizes
+        updated by prepare(). Generated patches have no optimizer IR. */
     const YdspExecutionReport& getExecutionReport() const noexcept;
 
     /** Returns the diagnostics produced during compilation (empty on success). */
@@ -420,6 +510,7 @@ public:
 private:
     friend class YdspCompiler;
     friend class YdspPatch;
+    friend class YdspProcessor;
 
     using Node = detail::YdspGraphNode;
     using StreamConnection = detail::YdspStreamConnection;
@@ -448,18 +539,38 @@ private:
     //==============================================================================
     // Preparing: the memory of the nodes, for a sample rate and a block size
 
-    Result checkPrepareArguments (double sampleRate, int maxBlockSize, int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock) const;
+    Result checkPrepareArguments (double sampleRate, int maxBlockSize, int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock, int maxScheduledEvents) const;
     void prepareNodes (int maxEventsPerVoicePerBlock, int maxAutomationPerNodePerBlock, int maxOutputEventsPerBlock);
     void planScratch();
     void prepareOutputIsolation (int maxBlockSize);
     void prepareBatchKernels (int maxBlockSize);
+    void describePreparation (YdspPreparedReport& costs) const noexcept;
+    std::optional<int> midiOutputBytes (int requestedSlots) const noexcept;
 
     //==============================================================================
     // Processing: one block
 
-    YdspProcessResult checkRequest (const YdspProcessRequest& request) const;
-    void queueBlockEvents (const YdspProcessRequest& request);
-    void processNode (Node& node, int nodeIndex, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut);
+    struct ScheduledEvent
+    {
+        int64 delay;
+        int input;
+        std::variant<MidiMessage, YdspNoteEvent> message;
+        uint64 id = 0;
+    };
+
+    struct MidiWindow
+    {
+        MidiBufferIterator first, last;
+        int origin = 0;
+    };
+
+    uint64 enqueueEvent (ScheduledEvent event) noexcept;
+    YdspProcessResult processInternal (const YdspProcessRequest& request, const MidiWindow& window);
+    void ingestEvents (const YdspProcessRequest& request, const MidiWindow& window);
+    YdspProcessResult checkRequest (const YdspProcessRequest& request);
+    void queueBlockEvents (const YdspProcessRequest& request, const MidiWindow& window) noexcept;
+    void processNode (Node& node, int nodeIndex, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut) noexcept;
+    void processFeedbackRegion (Span<const int> region, YdspKernelContext& ctx, Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize, MidiBuffer* midiOut);
 
     //==============================================================================
     // Parameters
@@ -486,7 +597,7 @@ private:
     void resolveGroupMemberInputs (Node& node, Span<const YdspInputBuffer> inputs, int blockSize, int voice);
     void mixGraphOutputs (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize);
 
-    bool outputsOverlapInputs (Span<const YdspInputBuffer> inputs, Span<YdspOutputBuffer> outputs, int blockSize) const noexcept;
+    bool needsOutputIsolation (int blockSize) const noexcept;
     void copyOutputs (Span<YdspOutputBuffer> destination, Span<YdspOutputBuffer> source, int blockSize) const noexcept;
 
     //==============================================================================
@@ -503,8 +614,10 @@ private:
                                  MidiBuffer* midiOut);
     void processNodeWithSplits (Node& node, YdspKernelContext& ctx, int blockSize);
     void runVoiceBatchChunk (Node& node, YdspKernelContext& ctx, const int* voices, size_t count, int blockSize);
-    void runNodeVoice (Node& node, YdspKernelContext& ctx, int voice, int blockSize, bool clearIdlePolyScratch = false);
-    void runKernelSubBlock (Node& node, YdspKernelContext& ctx, int offset, int length, bool polyphonic);
+    void runNodeVoice (Node& node, YdspKernelContext& ctx, int voice, int blockSize, bool awake, bool clearIdlePolyScratch = false);
+    bool runVoiceWithEvents (Node& node, YdspKernelContext& ctx, int blockSize, bool awake);
+    void runAutomationSpans (Node& node, YdspKernelContext& ctx, int blockSize, void* const* batchOutputs);
+    void runKernelSubBlock (Node& node, YdspKernelContext& ctx, int offset, int length, bool polyphonic, void* const* batchOutputs = nullptr);
     bool voiceIsIdle (const Node& node, int voice) const noexcept;
     void clearVoiceSpan (Node& node, int offset, int length, bool polyphonic);
     void silenceVoice (Node& node, YdspKernelContext& ctx);
@@ -513,13 +626,19 @@ private:
     // What the kernels of the nodes live in. Null for a generated program.
     std::unique_ptr<detail::YdspKernelOwner> kernelOwner;
 
+    std::vector<std::vector<float>> sampleData;
+    std::vector<YdspKernelSample> sampleDescriptors;
+    void setSampleBank (YdspKernelContext& ctx) const noexcept;
+
     double sampleRate = 44100.0;
     int maxBlockSize = 0;
     int latencySamples = 0;
+    bool routesEventsToHost = false;
 
     YdspExecutionReport report;
     YdspDiagnostics diagnostics;
     YdspTraceQueue traceQueue;
+    Span<const YdspTransportChange> transportChanges;
 
     std::vector<Node> nodes;
     std::vector<VoiceGroup> voiceGroups;
@@ -535,18 +654,29 @@ private:
     std::vector<int> graphOutputSourceStart;
     std::vector<bool> graphOutputDirect;
     bool hasMixedGraphOutputs = false; // some output is not written straight by one node
+    bool isSingleKernel = false;       // the whole graph is one kernel call on the host buffers
+    bool directStreamOrder = false;    // ...whose streams are the graph's, in the same order
 
     detail::YdspAlignedBytes state;
+    std::vector<YdspPersistentState> persistentSlots;
     detail::YdspAlignedBytes scratch;
 
+    // The buffers of the last checked request, unless directStreamOrder is
+    // set: they are the runtimeInputs and runtimeOutputs of the node then.
+    std::vector<void*> hostInputs;
+    std::vector<void*> hostOutputs;
+
     // Stand-ins for the host output buffers, used for a block whose outputs
-    // overlap its inputs. Empty when the graph is one kernel, which keeps the
-    // scalar read/write order on its own.
+    // would overwrite inputs that are still to be read.
     detail::YdspAlignedBytes isolatedOutputData;
     std::vector<YdspOutputBuffer> isolatedOutputs;
 
     std::atomic<uint64_t> droppedEventCount { 0 };
     detail::YdspEventRouter eventRouter { nodes, voiceGroups, droppedEventCount };
+    std::vector<MidiBufferIterator> midiCursors;
+    std::vector<ScheduledEvent> scheduledEvents;
+    size_t scheduledCapacity = 0;
+    uint64 lastScheduledId = 0;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YdspAudioGraph)
 };

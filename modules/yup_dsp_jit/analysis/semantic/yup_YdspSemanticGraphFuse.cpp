@@ -29,6 +29,7 @@ namespace
 
 void collectDeclaredNames (const YdspStmt& stmt, std::vector<String>& out)
 {
+    out.insert (out.end(), stmt.tupleNames.begin(), stmt.tupleNames.end());
     if (stmt.kind == YdspStmtKind::localDecl || stmt.kind == YdspStmtKind::forStmt)
         if (stmt.name.isNotEmpty())
             out.push_back (stmt.name);
@@ -93,16 +94,17 @@ bool buildRenameMap (FusionMember& member,
         || outputNames.size() != member.analyzed->outputStreams.size())
         return false;
 
+    auto& [values, callees] = member.renames;
     bool ok = true;
 
-    const auto add = [&member, &ok] (const String& from, const String& to)
+    const auto add = [&ok] (YdspRenameMap::Names& names, const String& from, const String& to)
     {
         if (from.isEmpty())
             return;
 
-        const auto existing = member.renames.find (from);
+        const auto existing = names.find (from);
 
-        if (existing != member.renames.end())
+        if (existing != names.end())
         {
             if (existing->second != to)
                 ok = false;
@@ -110,29 +112,29 @@ bool buildRenameMap (FusionMember& member,
             return;
         }
 
-        member.renames[from] = to;
+        names[from] = to;
     };
 
     for (size_t s = 0; s < member.analyzed->inputStreams.size(); ++s)
-        add (member.analyzed->inputStreams[s]->name, inputNames[s]);
+        add (values, member.analyzed->inputStreams[s]->name, inputNames[s]);
 
     for (size_t s = 0; s < member.analyzed->outputStreams.size(); ++s)
-        add (member.analyzed->outputStreams[s]->name, outputNames[s]);
+        add (values, member.analyzed->outputStreams[s]->name, outputNames[s]);
 
     for (const auto* param : member.analyzed->inputValues)
-        add (param->name, member.prefix + "v_" + param->name);
+        add (values, param->name, member.prefix + "v_" + param->name);
 
     for (const auto* meter : member.analyzed->outputValues)
-        add (meter->name, member.prefix + "m_" + meter->name);
+        add (values, meter->name, member.prefix + "m_" + meter->name);
 
     for (const auto* state : member.analyzed->states)
-        add (state->name, member.prefix + "s_" + state->name);
+        add (values, state->name, member.prefix + "s_" + state->name);
 
     for (const auto& function : member.decl->functions)
-        add (function.name, member.prefix + "f_" + function.name);
+        add (callees, function.name, member.prefix + "f_" + function.name);
 
     for (const auto& structDecl : member.decl->structs)
-        add (structDecl.name, member.prefix + "t_" + structDecl.name);
+        add (callees, structDecl.name, member.prefix + "t_" + structDecl.name);
 
     std::vector<String> locals;
 
@@ -149,7 +151,7 @@ bool buildRenameMap (FusionMember& member,
             collectDeclaredNames (*statement, locals);
 
     for (const auto& local : locals)
-        add (local, member.prefix + "l_" + local);
+        add (values, local, member.prefix + "l_" + local);
 
     return ok;
 }
@@ -203,20 +205,36 @@ YdspPrimitiveType findStreamType (const YdspAnalyzedGraph& graph,
 
 //==============================================================================
 
-void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
+void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program, bool fuseFeedForward)
 {
     auto& graph = program.graph;
 
     const auto initialNodeCount = static_cast<int> (graph.nodes.size());
 
-    if (initialNodeCount < 2 || graph.topoOrder.size() != static_cast<size_t> (initialNodeCount))
+    if ((initialNodeCount < 2 && graph.feedbackGroup.empty()) || graph.topoOrder.size() != static_cast<size_t> (initialNodeCount))
         return;
 
-    const auto isNodeFusable = [&program, &graph] (int index)
+    const auto inFeedback = [&graph] (int index)
+    {
+        return ! graph.feedbackGroup.empty() && graph.feedbackGroup[static_cast<size_t> (index)] >= 0;
+    };
+
+    // Fusion would treat the shared return and the private stream as the same wire.
+    std::vector<bool> mixedEndpoints (graph.nodes.size());
+    for (const auto& edge : graph.edges)
+        if (edge.fromVoiceMix)
+        {
+            if (edge.srcNode >= 0)
+                mixedEndpoints[static_cast<size_t> (edge.srcNode)] = true;
+            if (edge.dstNode >= 0)
+                mixedEndpoints[static_cast<size_t> (edge.dstNode)] = true;
+        }
+
+    const auto isNodeFusable = [&program, &graph, &inFeedback, &mixedEndpoints] (int index)
     {
         const auto& node = graph.nodes[static_cast<size_t> (index)];
 
-        if (node.processor == nullptr || node.subgraphIndex >= 0 || node.isEventDriven)
+        if (node.processor == nullptr || node.subgraphIndex >= 0 || node.isEventDriven || mixedEndpoints[static_cast<size_t> (index)])
             return false;
 
         if (node.rateMultiplier != 1 || node.rateDivider != 1)
@@ -230,18 +248,26 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
         if (analyzed == nullptr || analyzed->mode != YdspProcessMode::sample)
             return false;
 
+        if (inFeedback (index) && analyzed->declaredLatencySamples != 0)
+            return false;
+
         if (! analyzed->inputEvents.empty() || ! analyzed->outputEvents.empty())
             return false;
 
         if (! analyzed->eventHandlers.empty() || analyzed->activityState != nullptr)
             return false;
 
+        // Migration keys use the authored instance and state names.
+        for (const auto* state : analyzed->states)
+            if (state->isPersistent())
+                return false;
+
         return true;
     };
 
-    const auto canFusePair = [&graph, &isNodeFusable] (int a, int b)
+    const auto canFusePair = [&graph, &isNodeFusable, &inFeedback] (int a, int b)
     {
-        if (! isNodeFusable (a) || ! isNodeFusable (b))
+        if (inFeedback (a) || inFeedback (b) || ! isNodeFusable (a) || ! isNodeFusable (b))
             return false;
 
         const auto& nodeA = graph.nodes[static_cast<size_t> (a)];
@@ -268,7 +294,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
         int latest = 0;
 
         for (const auto& edge : graph.edges)
-            if (edge.dstNode == index && edge.srcNode >= 0)
+            if (edge.dstNode == index && edge.srcNode >= 0 && ! graph.readsHistory (edge))
                 latest = std::max (latest, nodeArtifactOut[static_cast<size_t> (edge.srcNode)]);
 
         nodeArtifactIn[static_cast<size_t> (index)] = latest;
@@ -289,11 +315,29 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
     // ---- Connected convex DAG component discovery ----
     std::vector<int> compOf (static_cast<size_t> (initialNodeCount));
     std::vector<std::vector<int>> compMembers (static_cast<size_t> (initialNodeCount));
+    std::vector<bool> runtimeFeedback (graph.feedbackGroup.size());
 
     for (int i = 0; i < initialNodeCount; ++i)
     {
-        compOf[static_cast<size_t> (i)] = i;
-        compMembers[static_cast<size_t> (i)].push_back (i);
+        const auto& node = graph.nodes[static_cast<size_t> (i)];
+        const auto group = inFeedback (i) ? graph.feedbackGroup[static_cast<size_t> (i)] : i;
+        if (inFeedback (i))
+        {
+            const auto* processor = program.findProcessor (node.processor);
+            if (processor == nullptr || processor->mode != YdspProcessMode::sample || processor->declaredLatencySamples != 0)
+            {
+                error (program.ast->graphs.front().location, "Graph feedback requires sample processors without declared latency: '" + node.instanceName + "'");
+                return;
+            }
+
+            // A single kernel would move an internal compensation delay outside the recurrence.
+            if (! isNodeFusable (i) || node.voiceGroupIndex != graph.nodes[static_cast<size_t> (group)].voiceGroupIndex
+                || nodeArtifactIn[static_cast<size_t> (i)] != nodeArtifactIn[static_cast<size_t> (group)])
+                runtimeFeedback[static_cast<size_t> (group)] = true;
+        }
+
+        compOf[static_cast<size_t> (i)] = group;
+        compMembers[static_cast<size_t> (group)].push_back (i);
     }
 
     const auto hasPathViaOther = [&] (int fromComp, int toComp)
@@ -477,7 +521,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
         }
     }
 
-    bool merged = true;
+    bool merged = fuseFeedForward;
 
     while (merged)
     {
@@ -507,7 +551,10 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
 
     for (int c = 0; c < initialNodeCount; ++c)
     {
-        if (compMembers[static_cast<size_t> (c)].size() < 2)
+        if (inFeedback (c) && runtimeFeedback[static_cast<size_t> (c)])
+            continue;
+
+        if (compMembers[static_cast<size_t> (c)].empty() || (compMembers[static_cast<size_t> (c)].size() < 2 && ! inFeedback (c)))
             continue;
 
         auto membersList = compMembers[static_cast<size_t> (c)];
@@ -578,6 +625,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
             int externalInputIndex = -1;
             int srcMember = -1;
             int srcStream = 0;
+            int delaySamples = 0;
         };
 
         struct SummedSink
@@ -675,6 +723,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
                 term.isExternal = false;
                 term.srcMember = sm;
                 term.srcStream = edge.srcStream;
+                term.delaySamples = edge.delaySamples;
                 inputTerms[static_cast<size_t> (dm)][static_cast<size_t> (edge.dstStream)].push_back (term);
                 outputUsedInternally[static_cast<size_t> (sm)][static_cast<size_t> (edge.srcStream)] = true;
             }
@@ -767,6 +816,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
         {
             String name;
             YdspPrimitiveType type;
+            YdspExprPtr initializer;
         };
 
         struct PendingInputSum
@@ -782,7 +832,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
         const auto allocFuseLocal = [&] (YdspPrimitiveType type) -> String
         {
             const auto name = String ("_fuse_") + String (nextFuseLocal++);
-            fuseLocals.push_back ({ name, type });
+            fuseLocals.push_back ({ name, type, {} });
             return name;
         };
 
@@ -826,7 +876,29 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
                     if (term.isExternal)
                         return externalInputs[static_cast<size_t> (term.externalInputIndex)].name;
 
-                    return outputLocalName[static_cast<size_t> (term.srcMember)][static_cast<size_t> (term.srcStream)];
+                    const auto& source = outputLocalName[static_cast<size_t> (term.srcMember)][static_cast<size_t> (term.srcStream)];
+                    if (term.delaySamples == 0)
+                        return source;
+
+                    // ' captures the wire after the whole sample; @ delays that snapshot further.
+                    const auto location = members[m].decl->location;
+                    auto history = std::make_unique<YdspExpr>();
+                    history->kind = YdspExprKind::prev;
+                    history->location = location;
+                    history->children.push_back (YdspExprFactory::makeIdentifier (location, source));
+                    if (term.delaySamples > 1)
+                    {
+                        auto delay = std::make_unique<YdspExpr>();
+                        delay->kind = YdspExprKind::delay;
+                        delay->location = location;
+                        delay->children.push_back (std::move (history));
+                        delay->children.push_back (YdspExprFactory::makeInt (location, term.delaySamples - 1));
+                        history = std::move (delay);
+                    }
+
+                    const auto name = allocFuseLocal (YdspPrimitiveType::float32Type);
+                    fuseLocals.back().initializer = std::move (history);
+                    return name;
                 };
 
                 if (terms.size() == 1)
@@ -864,6 +936,8 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
             renamesOk = buildRenameMap (members[m], inNames, outNames);
         }
 
+        // Nothing is spliced yet, so the members stay separate nodes and a cycle
+        // of them runs one frame at a time.
         if (! inputsValid || ! renamesOk)
             continue;
 
@@ -922,7 +996,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
                 YdspEndpointDecl endpoint;
                 endpoint.kind = YdspEndpointKind::inputParameter;
                 endpoint.type = source->type;
-                endpoint.name = ydspRenamedTo (member.renames, source->name);
+                endpoint.name = ydspRenamedTo (member.renames.values, source->name);
                 endpoint.location = source->location;
                 endpoint.annotations = source->annotations;
 
@@ -943,7 +1017,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
                 YdspEndpointDecl endpoint;
                 endpoint.kind = YdspEndpointKind::outputParameter;
                 endpoint.type = source->type;
-                endpoint.name = ydspRenamedTo (member.renames, source->name);
+                endpoint.name = ydspRenamedTo (member.renames.values, source->name);
                 endpoint.location = source->location;
                 endpoint.annotations = source->annotations;
 
@@ -959,9 +1033,12 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
             for (const auto& structDecl : member.decl->structs)
             {
                 YdspStructDecl copy;
-                copy.name = ydspRenamedTo (member.renames, structDecl.name);
+                copy.name = ydspRenamedTo (member.renames.callees, structDecl.name);
                 copy.location = structDecl.location;
                 copy.fields = structDecl.fields; // field names belong to the type
+                for (auto& field : copy.fields)
+                    if (field.structName.isNotEmpty())
+                        field.structName = ydspRenamedTo (member.renames.callees, field.structName);
                 fused->structs.push_back (std::move (copy));
             }
 
@@ -969,10 +1046,11 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
             {
                 YdspStateDecl copy;
                 copy.type = state->type;
-                copy.name = ydspRenamedTo (member.renames, state->name);
+                copy.name = ydspRenamedTo (member.renames.values, state->name);
+                copy.vectorWidth = state->vectorWidth;
                 copy.arraySize = state->arraySize;
                 copy.arraySizeName = state->arraySizeName; // a program constant, not ours
-                copy.structName = ydspRenamedTo (member.renames, state->structName);
+                copy.structName = ydspRenamedTo (member.renames.callees, state->structName);
                 copy.location = state->location;
                 copy.annotations = state->annotations;
 
@@ -984,31 +1062,14 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
             }
 
             for (const auto& function : member.decl->functions)
-            {
-                auto bodyRenames = member.renames;
-
-                for (const auto& param : function.params)
-                    bodyRenames.erase (param.first);
-
-                YdspFuncDecl copy;
-                copy.name = ydspRenamedTo (member.renames, function.name);
-                copy.location = function.location;
-                copy.params = function.params;
-                copy.returnType = function.returnType;
-                copy.hasReturnType = function.hasReturnType;
-
-                for (const auto& statement : function.body)
-                    copy.body.push_back (ydspCloneStmt (*statement, &bodyRenames));
-
-                fused->functions.push_back (std::move (copy));
-            }
+                fused->functions.push_back (ydspCloneFunction (function, &member.renames));
         }
 
         fused->process = std::make_unique<YdspProcessDecl>();
         fused->process->mode = YdspProcessMode::sample;
         fused->process->location = fused->location;
 
-        for (const auto& localSpec : fuseLocals)
+        for (auto& localSpec : fuseLocals)
         {
             auto declaration = std::make_unique<YdspStmt>();
             declaration->kind = YdspStmtKind::localDecl;
@@ -1017,7 +1078,7 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
             declaration->isLet = false;
             declaration->hasDeclType = true;
             declaration->declType = localSpec.type;
-            declaration->value = makeZero (fused->location, localSpec.type);
+            declaration->value = localSpec.initializer != nullptr ? std::move (localSpec.initializer) : makeZero (fused->location, localSpec.type);
 
             fused->process->body.push_back (std::move (declaration));
         }
@@ -1100,12 +1161,12 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
         }
 
         // ---- Analyze it, and back out cleanly if it does not hold up ----
+        // A helper that reads a stream directly fails here once the stream is a local.
         const auto marker = diagnostics.mark();
         auto analyzedFused = analyzeProcessor (*fused);
 
         if (analyzedFused == nullptr || diagnostics.hasErrors())
         {
-            jassertfalse;
             diagnostics.rollbackTo (marker);
             continue;
         }
@@ -1254,68 +1315,12 @@ void YdspSemanticAnalyzer::fuseNodeChains (YdspAnalyzedProgram& program)
         return;
 
     for (const auto& valueEdge : graph.valueEdges)
-        jassert (! dead[static_cast<size_t> (valueEdge.dstNode)]);
+        jassert (valueEdge.dstNode >= 0);
 
     for (const auto& meterEdge : graph.meterEdges)
-        jassert (! dead[static_cast<size_t> (meterEdge.srcNode)]);
+        jassert (meterEdge.srcNode >= 0);
 
-    for (const auto& eventEdge : graph.eventEdges)
-    {
-        if (eventEdge.srcNode >= 0)
-            jassert (! dead[static_cast<size_t> (eventEdge.srcNode)]);
-
-        if (eventEdge.dstNode >= 0)
-            jassert (! dead[static_cast<size_t> (eventEdge.dstNode)]);
-    }
-
-    // ---- Compaction ----
-    std::vector<int> remap (graph.nodes.size(), -1);
-    int liveCount = 0;
-
-    for (size_t i = 0; i < graph.nodes.size(); ++i)
-    {
-        if (dead[i])
-            continue;
-
-        remap[i] = liveCount;
-
-        if (static_cast<int> (i) != liveCount)
-            graph.nodes[static_cast<size_t> (liveCount)] = std::move (graph.nodes[i]);
-
-        ++liveCount;
-    }
-
-    graph.nodes.resize (static_cast<size_t> (liveCount));
-
-    const auto liveIndex = [&remap] (int node)
-    {
-        jassert (node >= 0 && remap[static_cast<size_t> (node)] >= 0);
-        return remap[static_cast<size_t> (node)];
-    };
-
-    for (auto& edge : graph.edges)
-    {
-        if (edge.srcNode >= 0)
-            edge.srcNode = liveIndex (edge.srcNode);
-
-        if (edge.dstNode >= 0)
-            edge.dstNode = liveIndex (edge.dstNode);
-    }
-
-    for (auto& valueEdge : graph.valueEdges)
-        valueEdge.dstNode = liveIndex (valueEdge.dstNode);
-
-    for (auto& meterEdge : graph.meterEdges)
-        meterEdge.srcNode = liveIndex (meterEdge.srcNode);
-
-    for (auto& eventEdge : graph.eventEdges)
-    {
-        if (eventEdge.srcNode >= 0)
-            eventEdge.srcNode = liveIndex (eventEdge.srcNode);
-
-        if (eventEdge.dstNode >= 0)
-            eventEdge.dstNode = liveIndex (eventEdge.dstNode);
-    }
+    compactNodes (graph, dead);
 
     // ---- Drop the members' kernels ----
     const auto stillInstantiated = [&graph] (const YdspProcessorDecl* decl)

@@ -328,28 +328,35 @@ void YdspAsmJitCodegenARM64::prepareStateAddressing (const YdspIrFunction& fn)
 {
     stateArrayBaseRegs.clear();
     loopArrayBases.clear();
+    vectorAnchors.clear();
     lastUnhoistedArrayBase = -1;
     lastUnhoistedArrayBaseReg.reset();
 
     // A base address made in the prologue is live for the whole kernel, so a
     // call anywhere - a block-rate `exp()`, say - leaves it in memory, to be
     // read back at every element access of a sample loop that calls nothing.
-    // Each outermost loop gets its own instead, made in its preheader.
+    // Each loop scope gets its own instead, made in its preheader.
     //
     // Cap hoisted bases per scope based on estimated GP register pressure so
     // high-array-count kernels (e.g. 20-32 delay lines) avoid spilling ring
     // indices or base pointers to the stack; unhoisted bases use zero-temp
     // immediate `add` encoding via addGpImm().
     std::map<std::pair<int, int>, double> references;
+    std::map<std::pair<int, int>, std::vector<int>> vectorBases; // by block and index
+    std::vector<int> ringHeads (fn.loops.size());
 
-    const auto record = [this, &references] (int value, int region, int block)
+    const auto record = [this, &references, &vectorBases] (int value, int region, int block, int index)
     {
         if (value < 0 || static_cast<size_t> (value) >= valueTypes.size())
             return;
 
         const auto scope = blockLoopScope[static_cast<size_t> (block)];
         const auto base = stateArrayBase (valueTypes[static_cast<size_t> (value)], region);
-        references[{ scope, base }] += referenceCost (block);
+
+        if (isVectorValue (value))
+            vectorBases[{ block, index }].push_back (base);
+        else
+            references[{ scope, base }] += referenceCost (block);
     };
 
     for (size_t b = 0; b < fn.blocks.size(); ++b)
@@ -362,21 +369,54 @@ void YdspAsmJitCodegenARM64::prepareStateAddressing (const YdspIrFunction& fn)
                 continue;
 
             const auto& inst = fn.blocks[b].insts[i];
+            const int scope = blockLoopScope[b];
+            if (scope >= 0 && ringHeads[scope] >= 0)
+            {
+                if (mayCallFunction (inst.op))
+                    ringHeads[scope] = -1;
+                else if (inst.op == YdspIrOp::advanceWrapI)
+                    ++ringHeads[scope];
+            }
             switch (inst.op)
             {
                 case YdspIrOp::loadStateArrayF:
                 case YdspIrOp::loadStateArrayI:
-                    record (inst.result, inst.memIndex, static_cast<int> (b));
+                    record (inst.result, inst.memIndex, static_cast<int> (b), inst.a);
                     break;
 
                 case YdspIrOp::storeStateArrayF:
                 case YdspIrOp::storeStateArrayI:
-                    record (inst.b, inst.memIndex, static_cast<int> (b));
+                    record (inst.b, inst.memIndex, static_cast<int> (b), inst.a);
                     break;
 
                 default:
                     break;
             }
+        }
+    }
+
+    // Regions read with one index, like the taps of a filter, share the address of
+    // the first element if a load reaches the others from it.
+    for (auto& [key, bases] : vectorBases)
+    {
+        const auto [block, index] = key;
+        std::sort (bases.begin(), bases.end());
+
+        while (! bases.empty())
+        {
+            const int anchor = bases.front();
+            const auto rest = std::stable_partition (bases.begin(), bases.end(), [anchor] (int base)
+            {
+                const int distance = base - anchor;
+                return distance < 256 || (distance % 16 == 0 && distance <= 16 * aarch64ImmediateLimit);
+            });
+
+            if (rest - bases.begin() > 1)
+                for (auto base = bases.begin(); base != rest; ++base)
+                    vectorAnchors[{ block, index, *base }] = anchor;
+
+            references[{ blockLoopScope[static_cast<size_t> (block)], anchor }] += referenceCost (block);
+            bases.erase (bases.begin(), rest);
         }
     }
 
@@ -404,9 +444,12 @@ void YdspAsmJitCodegenARM64::prepareStateAddressing (const YdspIrFunction& fn)
     for (auto& [scope, candidates] : candidatesByScope)
     {
         const int estimatedLiveGpRegs = estimateLiveGpRegs (fn, scope);
-        const int maxHoistedBases = estimatedLiveGpRegs >= 22
-                                      ? 0
-                                      : std::clamp (14 - estimatedLiveGpRegs, 2, 8);
+        // In a call-free ring bank the loop test folds into flags. Keep the
+        // bases alongside the cursors if the whole bank fits.
+        const int bases = static_cast<int> (candidates.size());
+        const bool fits = scope >= 0 && ringHeads[scope] >= bases && estimatedLiveGpRegs + bases <= 31;
+        const int conservativeLimit = estimatedLiveGpRegs >= 22 ? 0 : std::clamp (14 - estimatedLiveGpRegs, 2, 8);
+        const int maxHoistedBases = fits ? bases : conservativeLimit;
 
         if (maxHoistedBases == 0)
             continue;
@@ -533,6 +576,21 @@ void YdspAsmJitCodegenARM64::prepareWrapBounds (const YdspIrFunction& fn)
     }
 }
 
+YdspAsmJitCodegenARM64::YdspGp YdspAsmJitCodegenARM64::arrayBaseReg (int base)
+{
+    if (const auto it = stateArrayBaseRegs.find ({ blockLoopScope[static_cast<size_t> (currentBlock)], base }); it != stateArrayBaseRegs.end())
+        return it->second;
+
+    if (lastUnhoistedArrayBase != base || ! lastUnhoistedArrayBaseReg.is_valid())
+    {
+        lastUnhoistedArrayBase = base;
+        lastUnhoistedArrayBaseReg = cc->new_gp64 ("addr");
+        addGpImm (*cc, lastUnhoistedArrayBaseReg, stateArraysReg, base);
+    }
+
+    return lastUnhoistedArrayBaseReg;
+}
+
 YdspAsmJitCodegenARM64::YdspMem YdspAsmJitCodegenARM64::emitStateMem (YdspValueType type, int base, int indexValue)
 {
     const uint32_t scale = is64BitValueType (type) ? 3u : 2u;
@@ -552,44 +610,44 @@ YdspAsmJitCodegenARM64::YdspMem YdspAsmJitCodegenARM64::emitStateMem (YdspValueT
     }
 
     const auto shift = asmjit::arm::Shift (asmjit::arm::ShiftOp::kLSL, static_cast<int> (scale));
+    return asmjit::a64::ptr (arrayBaseReg (base), gp (indexValue), shift);
+}
 
-    if (const auto it = stateArrayBaseRegs.find ({ blockLoopScope[static_cast<size_t> (currentBlock)], base }); it != stateArrayBaseRegs.end())
-        return asmjit::a64::ptr (it->second, gp (indexValue), shift);
+YdspAsmJitCodegenARM64::YdspMem YdspAsmJitCodegenARM64::emitArrayElementMem (int32_t offset, int accessBytes)
+{
+    if (offset <= aarch64ImmediateLimit * accessBytes)
+        return asmjit::a64::ptr (stateArraysReg, offset);
 
-    if (lastUnhoistedArrayBase == base && lastUnhoistedArrayBaseReg.is_valid())
-        return asmjit::a64::ptr (lastUnhoistedArrayBaseReg, gp (indexValue), shift);
+    // Elements past the reach of a load or store share one base per 16 KB.
+    const int32_t window = offset & ~0x3FFF;
 
-    YdspGp addr = cc->new_gp64 ("addr");
-    addGpImm (*cc, addr, stateArraysReg, base);
-    lastUnhoistedArrayBase = base;
-    lastUnhoistedArrayBaseReg = addr;
-    return asmjit::a64::ptr (addr, gp (indexValue), shift);
+    if (lastArrayWindow != window)
+    {
+        lastArrayWindow = window;
+        lastArrayWindowReg = cc->new_gp64 ("arrayWindow");
+        addGpImm (*cc, lastArrayWindowReg, stateArraysReg, window);
+    }
+
+    return asmjit::a64::ptr (lastArrayWindowReg, offset - window);
 }
 
 YdspAsmJitCodegenARM64::YdspMem YdspAsmJitCodegenARM64::emitVectorStateMem (int base, int indexValue)
 {
-    auto scaled = vectorIndexRegs.find (indexValue);
-
-    if (scaled == vectorIndexRegs.end())
+    if (const auto anchor = vectorAnchors.find ({ currentBlock, indexValue, base }); anchor != vectorAnchors.end())
     {
-        YdspGp offset = cc->new_gp64 ("vecIndex");
-        cc->sxtw (offset, gp (indexValue));
-        cc->lsl (offset, offset, asmjit::Imm (2));
+        auto& element = vectorElementRegs[{ indexValue, anchor->second }];
 
-        scaled = vectorIndexRegs.emplace (indexValue, offset).first;
+        if (! element.is_valid())
+        {
+            const auto anchorReg = arrayBaseReg (anchor->second);
+            element = cc->new_gp64 ("vecElement");
+            cc->add (element, anchorReg, gp (indexValue), asmjit::a64::sxtw (2));
+        }
+
+        return asmjit::a64::ptr (element, base - anchor->second);
     }
 
-    if (const auto region = stateArrayBaseRegs.find ({ blockLoopScope[static_cast<size_t> (currentBlock)], base }); region != stateArrayBaseRegs.end())
-        return asmjit::a64::ptr (region->second, scaled->second);
-
-    if (lastUnhoistedArrayBase == base && lastUnhoistedArrayBaseReg.is_valid())
-        return asmjit::a64::ptr (lastUnhoistedArrayBaseReg, scaled->second);
-
-    YdspGp addr = cc->new_gp64 ("addr");
-    addGpImm (*cc, addr, stateArraysReg, base);
-    lastUnhoistedArrayBase = base;
-    lastUnhoistedArrayBaseReg = addr;
-    return asmjit::a64::ptr (addr, scaled->second);
+    return emitVectorStreamMem (arrayBaseReg (base), indexValue);
 }
 
 YdspAsmJitCodegenARM64::YdspMem YdspAsmJitCodegenARM64::emitVectorStreamMem (const YdspGp& base, int indexValue)
@@ -612,13 +670,16 @@ void YdspAsmJitCodegenARM64::beginBlock (int blockIndex)
 {
     (void) blockIndex;
     vectorIndexRegs.clear();
+    vectorElementRegs.clear();
     lastUnhoistedArrayBase = -1;
     lastUnhoistedArrayBaseReg.reset();
+    lastArrayWindow = -1;
 }
 
 void YdspAsmJitCodegenARM64::onValueRedefined (int value)
 {
     vectorIndexRegs.erase (value);
+    std::erase_if (vectorElementRegs, [value] (const auto& element) { return element.first.first == value; });
 }
 
 //==============================================================================
@@ -656,6 +717,15 @@ void YdspAsmJitCodegenARM64::floatBinary (YdspIrOp op, const YdspFp& dst, const 
 {
     switch (op)
     {
+        case YdspIrOp::copysignF:
+        {
+            const bool is64 = dst.size() == sizeof (double);
+            const auto bits = newFpVector ("signedMagnitude");
+            loadVectorFromMem (bits, packedConstMem (uint64 (1) << (is64 ? 63 : 31), is64));
+            cc->bsl (bits.b16(), srcB.b16(), srcA.b16());
+            moveFloat (dst, bits);
+            break;
+        }
         case YdspIrOp::addF:
             cc->fadd (dst, srcA, srcB);
             break;
@@ -817,6 +887,19 @@ void YdspAsmJitCodegenARM64::vectorFloatCompare (YdspIrOp op, const YdspFp& dst,
 
 void YdspAsmJitCodegenARM64::vectorSelectFloat (const YdspFp& mask, const YdspFp& dst, const YdspFp& whenTrue, const YdspFp& whenFalse)
 {
+    // A result that shares the register of a value it selects keeps its own lanes.
+    if (dst == whenFalse)
+    {
+        cc->bit (dst.b16(), whenTrue.b16(), mask.b16());
+        return;
+    }
+
+    if (dst == whenTrue)
+    {
+        cc->bif (dst.b16(), whenFalse.b16(), mask.b16());
+        return;
+    }
+
     moveVector (dst, mask);
     cc->bsl (dst.b16(), whenTrue.b16(), whenFalse.b16());
 }
@@ -1026,6 +1109,27 @@ void YdspAsmJitCodegenARM64::emitExtractFloat (const YdspFp& dst, const YdspFp& 
     cc->dup (dst.s(), srcVec.s (static_cast<uint32_t> (lane)));
 }
 
+void YdspAsmJitCodegenARM64::emitSlideFloat (const YdspFp& dst, const YdspFp& before, const YdspFp& src)
+{
+    cc->ext (dst.b16(), before.b16(), src.b16(), asmjit::Imm (12));
+}
+
+void YdspAsmJitCodegenARM64::emitDeinterleaveFloat (const YdspFp& dst, const YdspFp& low, const YdspFp& high, bool odd)
+{
+    if (odd)
+        cc->uzp2 (dst.s4(), low.s4(), high.s4());
+    else
+        cc->uzp1 (dst.s4(), low.s4(), high.s4());
+}
+
+void YdspAsmJitCodegenARM64::emitInterleaveFloat (const YdspFp& dst, const YdspFp& even, const YdspFp& odd, bool high)
+{
+    if (high)
+        cc->zip2 (dst.s4(), even.s4(), odd.s4());
+    else
+        cc->zip1 (dst.s4(), even.s4(), odd.s4());
+}
+
 void YdspAsmJitCodegenARM64::emitBitcastFloatToInt (const YdspGp& dst, const YdspFp& src)
 {
     cc->fmov (dst.w(), src.s());
@@ -1047,27 +1151,6 @@ void YdspAsmJitCodegenARM64::emitAddPointerImm (const YdspGp& dst, const YdspGp&
     YdspGp tmp = cc->new_gp64 ("imm");
     cc->mov (tmp, asmjit::Imm (imm));
     cc->add (dst, src, tmp);
-}
-
-void YdspAsmJitCodegenARM64::roundFloat (const YdspFp& reg, int mode)
-{
-    switch (mode)
-    {
-        case 0:
-            cc->frintn (reg, reg);
-            break; // nearest
-        case 1:
-            cc->frintm (reg, reg);
-            break; // floor
-        case 2:
-            cc->frintp (reg, reg);
-            break; // ceil
-        case 3:
-            cc->frintz (reg, reg);
-            break; // trunc
-        default:
-            break;
-    }
 }
 
 void YdspAsmJitCodegenARM64::emitSaturatingIntBinary (YdspIrOp op, const YdspGp& dst, const YdspGp& srcA, const YdspGp& srcB)
@@ -1336,10 +1419,9 @@ void YdspAsmJitCodegenARM64::branchIfNotZero (const YdspGp& cond, const asmjit::
 
 void YdspAsmJitCodegenARM64::branchOnFlags (YdspCond cond, bool branchWhenTrue, const asmjit::Label& target)
 {
-    if (! branchWhenTrue)
-        cond = static_cast<YdspCond> (static_cast<uint8_t> (cond) ^ uint8_t (1));
-
-    cc->b (cond, target);
+    // Inverted after the mapping, so the branch of a failed float comparison is taken for NaN
+    const auto condition = toArmCondition (cond);
+    cc->b (branchWhenTrue ? condition : asmjit::arm::negate_cond (condition), target);
 }
 
 } // namespace yup

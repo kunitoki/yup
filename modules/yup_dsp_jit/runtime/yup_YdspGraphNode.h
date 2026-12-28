@@ -35,7 +35,14 @@ struct YdspKernelOwner
     virtual ~YdspKernelOwner() = default;
 
     /** Registers the kernels in the calling JS realm. A no-op for native code. */
-    virtual void prewarm() {}
+    virtual Result prewarm() const { return Result::ok(); }
+
+#if YUP_WASM
+    virtual void releaseInCurrentRealm() const noexcept = 0;
+
+    /** Checks realm-local registrations before any graph state is changed. */
+    virtual bool beginBlock() const noexcept { return true; }
+#endif
 };
 
 //==============================================================================
@@ -70,12 +77,26 @@ struct YdspGraphNode
 
     bool isMidiOnly = false;
     int batchVoiceWidth = 0;
+    bool batchAutomation = false;
     int batchFloat32Scalars = 0;
     int batchInt32Scalars = 0;
     int batchInt32ArrayOffset = 0;
     bool hasIntraGroupInputs = false;
     bool hasIntraGroupOutputs = false;
     bool handledAsBatchThisBlock = false;
+    bool hasQueuedVoiceCalls = false;
+
+    struct FeedbackVoice
+    {
+        std::vector<size_t> callOrder;
+        std::vector<uint64> meterBits;
+        size_t nextCall = 0;
+        bool awake = false;
+    };
+
+    int feedbackRegion = -1;
+    std::vector<FeedbackVoice> feedbackVoices;
+    size_t nextAutomation = 0;
 
     struct EventInputBinding
     {
@@ -99,23 +120,33 @@ struct YdspGraphNode
     };
 
     std::vector<std::vector<PendingHandlerCall>> voicePendingCalls;
+    void clearVoiceCalls() noexcept
+    {
+        if (! hasQueuedVoiceCalls)
+            return;
+
+        for (auto& calls : voicePendingCalls)
+            calls.clear();
+        hasQueuedVoiceCalls = false;
+    }
 
     YdspOutputEventQueue outputEventQueue; // per node, not per voice (Phase 2 concern)
 
     struct RoutedEventEdge
     {
         int dstNode = -1;            // -1 = graph boundary (deliver to host midiOut)
-        int dstEventInputIndex = -1; // valid only when dstNode >= 0 (see below)
+        int dstEventInputIndex = -1; // local input or graph output slot
         int compensationSamples = 0;
+        int groupBucket = -1;        // shared bank destination, if any
     };
 
     std::vector<std::vector<RoutedEventEdge>> outputRouting; // outer index = this node's own srcEndpoint (matches Entry::endpointIndex)
 
     struct CarriedEventEntry
     {
-        int sampleOffset = 0;        // remaining compensated offset relative to the next block's start
-        int dstNode = -1;            // -1 = graph boundary (deliver to host midiOut)
-        int dstEventInputIndex = -1; // valid only when dstNode >= 0 (see RoutedEventEdge above)
+        int64_t sampleOffset = 0;
+        int endpointIndex = -1; // non-negative until a delayed emit is routed
+        const RoutedEventEdge* destination = nullptr; // resolved route in the immutable outputRouting
         int64_t shapeTag = 0;
         YdspEventContext fields {}; // snapshot of the emitted record's fields, same as YdspOutputEventQueue::Entry::fields
     };
@@ -154,18 +185,37 @@ struct YdspGraphNode
     int paramOutOffset = 0; // into the meter block
     int numParamOuts = 0;
 
+    struct VoiceMeter
+    {
+        int offset;
+        YdspValueType type;
+        bool peak;
+        double result = 0.0;
+    };
+
+    std::vector<VoiceMeter> voiceMeters;
+
     int stateOffset = 0;        // byte offset into state
     size_t stateSize = 0;       // bytes
     size_t stateScalarSize = 0; // bytes; stateArrays = state + this
+
+    struct Transform
+    {
+        std::shared_ptr<FFTProcessor<float>> engine;
+        int inputOffset;
+        int outputOffset;
+        bool inverse;
+    };
+    std::vector<Transform> transforms;
 
     int activityByteOffset = -1;
 
     bool accumulatesToRuntimeOutputs = true;
     bool overwritesOutputs = false;
+    bool readsOverwrittenInputs = false;
     bool hasAccumulatedThisBlock = false;
 
     std::vector<int> paramByteOffsets;
-    std::vector<int> paramGlobalSlots;
 
     std::vector<YdspStreamConnection> inputConnections;
     std::vector<int> inputConnectionStart;
@@ -187,7 +237,7 @@ struct YdspGraphNode
 
     int rateMultiplier = 1;
     int rateDivider = 1;
-    std::unique_ptr<YdspRateConverter> rateConverter; // null for a node at the rate of the graph
+    std::vector<YdspRateConverter> rateConverters; // one per voice, empty at the graph rate
 };
 
 } // namespace detail

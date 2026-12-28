@@ -5,7 +5,7 @@ on:
     branches-ignore:
       - gh-pages
     paths-ignore:
-      - "modules/*/tools/vscode-*/**"
+      - "modules/yup_dsp_jit/tools/vscode-ydsp/**"
   workflow_dispatch:
     inputs:
       base:
@@ -56,6 +56,8 @@ jobs:
       android_tests: ${{ steps.android.outputs.full_build == 'true' || steps.android.outputs.test_modules != '' }}
       android_test_modules: ${{ steps.android.outputs.test_modules }}
       android_examples: ${{ steps.android.outputs.examples }}
+      yui_tooling_any: ${{ steps.yui_tooling.outputs.any }}
+      ydsp_tooling_any: ${{ steps.ydsp_tooling.outputs.any }}
     steps:
     - uses: actions/checkout@v7
       with:
@@ -95,6 +97,18 @@ jobs:
       with:
         platform: android
         job_name: Android
+        base: ${{ inputs.base }}
+    - id: yui_tooling
+      uses: ./.github/actions/smart_ci
+      with:
+        platform: yui_tooling
+        job_name: YUI Tooling
+        base: ${{ inputs.base }}
+    - id: ydsp_tooling
+      uses: ./.github/actions/smart_ci
+      with:
+        platform: ydsp_tooling
+        job_name: YDSP Tooling
         base: ${{ inputs.base }}
 
   linux:
@@ -165,10 +179,22 @@ jobs:
       tests: ${{ needs.plan.outputs.android_tests == 'true' }}
       examples: ${{ needs.plan.outputs.android_examples }}
 
+  yui_tooling:
+    name: YUI Tooling
+    needs: plan
+    if: needs.plan.outputs.yui_tooling_any == 'true'
+    uses: ./.github/workflows/yui_tooling.yml
+
+  ydsp_tooling:
+    name: YDSP Tooling
+    needs: plan
+    if: needs.plan.outputs.ydsp_tooling_any == 'true'
+    uses: ./.github/workflows/ydsp_tooling.yml
+
   result:
     name: CI result
     runs-on: ubuntu-latest
-    needs: [plan, linux, macos, windows, wasm, ios, android]
+    needs: [plan, linux, macos, windows, wasm, ios, android, yui_tooling, ydsp_tooling]
     if: always()
     steps:
     - name: Check results

@@ -114,6 +114,7 @@ float Sleef_fmodf (float a, float b);
 // no ISA suffix because the module compiles exactly one ISA per target.
 
 Sleef_float32x4 Sleef_sinf4_u10 (Sleef_float32x4 a);
+Sleef_float32x4 Sleef_sincosf4_u10 (Sleef_float32x4 x, Sleef_float32x4* cosine);
 Sleef_float32x4 Sleef_sinf4_u35 (Sleef_float32x4 a);
 Sleef_float32x4 Sleef_cosf4_u10 (Sleef_float32x4 a);
 Sleef_float32x4 Sleef_cosf4_u35 (Sleef_float32x4 a);
@@ -139,6 +140,8 @@ Sleef_float32x4 Sleef_acoshf4_u10 (Sleef_float32x4 a);
 Sleef_float32x4 Sleef_atanhf4_u10 (Sleef_float32x4 a);
 
 Sleef_float32x4 Sleef_expf4_u10 (Sleef_float32x4 a);
+Sleef_float32x4 Sleef_exp2f4_u10 (Sleef_float32x4 a);
+Sleef_float32x4 Sleef_exp10f4_u10 (Sleef_float32x4 a);
 Sleef_float32x4 Sleef_logf4_u10 (Sleef_float32x4 a);
 Sleef_float32x4 Sleef_logf4_u35 (Sleef_float32x4 a);
 Sleef_float32x4 Sleef_log10f4_u10 (Sleef_float32x4 a);

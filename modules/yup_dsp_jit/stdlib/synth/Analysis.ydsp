@@ -1,0 +1,66 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+// Rectangular window ending at the current sample, zero-padded on startup.
+processor RunningPower (Window: int = 1024, Sample: type = float) {
+    input stream Sample in;
+    output stream Sample power, rms;
+    state float64 squares[Window], energy, subtotal;
+    state int cursor, silent;
+
+    process {
+        let square = float64 (in) * float64 (in);
+        energy = (energy - squares[cursor]) + square;
+        squares[cursor] = square;
+        cursor = wrapIndex (cursor + 1, Window);
+
+        // Rebase once per window to bound rounding drift, even on continuous input.
+        subtotal += square;
+        if (cursor == 0) {
+            energy = subtotal;
+            subtotal = 0.0;
+        }
+        silent = in == Sample (0) ? min (Window, silent + 1) : 0;
+        if (silent == Window) { energy = 0.0; }
+        let mean = max (float64 (0), energy) / float64 (Window);
+        power = Sample (mean);
+        rms = Sample (sqrt (mean));
+    }
+}
+
+// An equal or larger magnitude restarts the hold for HoldSamples more samples.
+processor PeakHold (HoldSamples: int = 1024, Sample: type = float) {
+    input stream Sample in;
+    output stream Sample peak;
+    state Sample held;
+    state int remaining;
+
+    process {
+        let magnitude = abs (in);
+        if (remaining <= 0 || magnitude >= held) {
+            held = magnitude;
+            remaining = HoldSamples;
+        } else {
+            remaining -= 1;
+        }
+        peak = held;
+    }
+}

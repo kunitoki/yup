@@ -58,8 +58,6 @@ The repository ships with working example apps you can build immediately:
   polyphonic instrument plugin (CLAP, VST3, AU, LV2 and standalone) with host
   automation, saved state and a resizable editor with a playable keyboard. For a
   full product see [Retrace](https://github.com/kunitoki/retrace), a spectral FM synthesiser.
-- [console](https://github.com/kunitoki/yup/tree/main/examples/console) - a
-  headless command-line app.
 
 ## Build something
 

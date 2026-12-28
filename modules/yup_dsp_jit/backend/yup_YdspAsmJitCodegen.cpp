@@ -40,9 +40,18 @@ namespace
 {
 
 // Native kernel/event headers contain 64-bit pointers on both target ISAs.
+constexpr int nativeTransformsOff = 72 + YdspContextField::samples + 8;
+constexpr int nativeTransformOff = nativeTransformsOff + 8;
 #if ! YUP_WASM
 static_assert (offsetof (YdspKernelContext, outputEvents) == 56);
 static_assert (offsetof (YdspEventContext, outputEvents) == 72);
+static_assert (offsetof (YdspKernelContext, transport) == 72);
+static_assert (offsetof (YdspEventContext, transport) == 88);
+static_assert (offsetof (YdspKernelContext, samples) == 72 + YdspContextField::samples);
+static_assert (offsetof (YdspKernelContext, transforms) == nativeTransformsOff);
+static_assert (offsetof (YdspKernelContext, transform) == nativeTransformOff);
+static_assert (offsetof (YdspEventContext, samples) == 88 + YdspContextField::samples);
+static_assert (sizeof (YdspKernelSample) == 24 && offsetof (YdspKernelSample, data) == 16);
 #endif
 
 constexpr int nativeEventPayloadOffset (int hostOffset) noexcept
@@ -54,6 +63,49 @@ String nativeSymbolName (const void* address);
 #if ! YUP_WASM
 const void* nativeSymbolAddress (const String& name);
 #endif
+
+float strictSinCosF32 (float angle, float* cosine)
+{
+    const double x = angle;
+    double s, c;
+#if YUP_MAC || YUP_IOS
+    __sincos (x, &s, &c);
+#elif defined(__GLIBC__) && defined(__USE_GNU)
+    ::sincos (x, &s, &c);
+#else
+    s = std::sin (x);
+    c = std::cos (x);
+#endif
+    *cosine = static_cast<float> (c);
+    return static_cast<float> (s);
+}
+
+const YdspIrInst* strictScalarSinCosPartner (const YdspIrFunction& fn, const YdspIrBlock& block, size_t i) noexcept
+{
+    const auto& first = block.insts[i];
+    if (fn.fastMath || (first.op != YdspIrOp::sinF && first.op != YdspIrOp::cosF) || first.result == first.a)
+        return nullptr;
+
+    const auto scalarFloat = [&] (int value)
+    {
+        const auto index = static_cast<size_t> (value);
+        return index < fn.valueTypes.size() && fn.valueTypes[index] == YdspValueType::float32Type
+            && fn.laneCountOf (value) == 1;
+    };
+    if (! scalarFloat (first.a) || ! scalarFloat (first.result))
+        return nullptr;
+
+    // Stop at the next scalar trig call so the pairs cannot overlap. A vector pair is independent.
+    for (size_t j = i + 1; j < block.insts.size(); ++j)
+    {
+        const auto& next = block.insts[j];
+        if ((next.op == YdspIrOp::sinF || next.op == YdspIrOp::cosF) && scalarFloat (next.result))
+            return next.op != first.op && next.a == first.a ? &next : nullptr;
+        if (next.result == first.a)
+            break;
+    }
+    return nullptr;
+}
 
 uint32_t floatBits (double value)
 {
@@ -70,9 +122,7 @@ uint64_t doubleBits (double value)
     return bits;
 }
 
-// The condition each comparison opcode tests. Float comparisons use the
-// unsigned codes: comiss/fcmp report an ordered result through the carry flag,
-// so the unsigned forms are the ones that exclude NaN.
+// Float predicates map these conditions to the target's unordered flags.
 template <typename YdspCond>
 YdspCond conditionForComparison (YdspIrOp op) noexcept
 {
@@ -281,13 +331,13 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
     this->cc = &cc;
     this->isEventHandler = isEventHandler;
     activeFn = &fn;
-    computeLoopScopes (fn);
+    const auto rampEligible = computeLoopScopes (fn);
     streamBaseRegs.clear();
     loopStreamBases.clear();
     activeVectorWidth = fn.vectorWidth == 8 || fn.vectorWidth == 16 ? fn.vectorWidth : YdspVectorizer::vectorWidth;
     configureTarget (environment, fn);
 
-    YdspGp ctxReg = cc.new_gp64 ("ctx");
+    ctxReg = cc.new_gp64 ("ctx");
     funcNode->set_arg (0, ctxReg);
 
     inputsReg = cc.new_gp64 ("inputs");
@@ -314,8 +364,6 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
         // block-size context. The payload is read on demand through
         // loadEventField*, which carries its byte offset, so the context
         // pointer stays live for the whole body.
-        eventCtxReg = ctxReg;
-
         loadGpFromMem (stateReg, memPtr (ctxReg, 0));
         loadGpFromMem (stateArraysReg, memPtr (ctxReg, 8));
         loadGpFromMem (paramsReg, memPtr (ctxReg, 16));
@@ -612,11 +660,21 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
     planOperandLowering (fn);
     planGathers (fn);
     planFlagReuse (fn);
-    planEndRelativeLoops (fn);
+
+    std::map<int, int> ringLengths;
+    if (fn.int32Scalars >= 4)
+        ringLengths = findRingBank (fn, valueTypes, YdspValueUseCounts (fn));
+
+    // A span has its own latch test, so keep the frame relative to the block start.
+    if (ringLengths.empty())
+        planEndRelativeLoops (fn);
+    else
+        endRelativeLoops.clear();
+
     planLoopPointers (fn);
     prepareStateAddressing (fn);
     prepareWrapBounds (fn);
-    prepareRampConsts (fn);
+    prepareRampConsts (fn, rampEligible);
     materializeMathCallTargets (fn);
 
     // Emit the blocks.
@@ -624,13 +682,97 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
     {
         cc.bind (blockLabels[i]);
         currentBlock = static_cast<int> (i);
+
+        const bool ringBank = i == 2 && ! ringLengths.empty();
+        YdspGp spanEnd;
+        asmjit::Label span;
+        if (ringBank)
+        {
+            const auto& test = fn.blocks[1].insts.front();
+            spanEnd = cc.new_gp32 ("ringSpanEnd");
+            intBinary (YdspIrOp::subI, spanEnd, gp (test.b), gp (test.a));
+
+            for (const auto& [id, length] : ringLengths)
+            {
+                const auto distance = cc.new_gp32 ("ringDistance");
+                cc.mov (distance, asmjit::Imm (length));
+                intBinary (YdspIrOp::subI, distance, distance, gp (id));
+                emitIntCompareToFlags (distance, spanEnd);
+                emitSelectIntOnFlags (YdspCond::kSignedLT, spanEnd, distance, spanEnd);
+            }
+
+            intBinary (YdspIrOp::addI, spanEnd, spanEnd, gp (test.a));
+            span = cc.new_label();
+            cc.bind (span);
+        }
+
         beginBlock (static_cast<int> (i));
+        const YdspIrInst* deferred = nullptr;
+        YdspFp deferredResult;
 
         for (size_t j = 0; j < fn.blocks[i].insts.size(); ++j)
         {
             const auto& inst = fn.blocks[i].insts[j];
 
-            emitInstruction (fn, inst, static_cast<int> (i), static_cast<int> (j));
+            if (ringBank && inst.op == YdspIrOp::advanceWrapI && ringLengths.contains (inst.result))
+            {
+                const auto position = gp (inst.result);
+                if constexpr (Traits::isX64)
+                    cc.add (position, asmjit::Imm (1));
+                else
+                    cc.add (position, position, asmjit::Imm (1));
+            }
+            else if (&inst == deferred)
+            {
+                moveFloat (fp (inst.result), deferredResult);
+                deferred = nullptr;
+            }
+            else if (const auto* partner = strictScalarSinCosPartner (fn, fn.blocks[i], j); partner != nullptr || fn.isStrictSinCosPair (fn.blocks[i], j))
+            {
+                const bool scalar = partner != nullptr;
+                if (scalar)
+                {
+                    // The second destination may still hold a live value until its own instruction.
+                    deferred = partner;
+                    deferredResult = newFp ("sincosSecond");
+                }
+                const auto second = scalar ? deferredResult : fp (fn.blocks[i].insts[j + 1].result);
+                const auto sine = inst.op == YdspIrOp::sinF ? fp (inst.result) : second;
+                const auto cosine = inst.op == YdspIrOp::cosF ? fp (inst.result) : second;
+                if (! sleefScratchReady)
+                {
+                    sleefScratch = cc.new_stack (activeVectorWidth == 8 ? 64 : 16, 16, "sincos");
+                    sleefScratchReady = true;
+                }
+                const auto address = cc.new_gp64 ("cosine");
+                if constexpr (Traits::isX64)
+                    cc.lea (address, sleefScratch);
+                else
+                    cc.load_address_of (address, sleefScratch);
+                asmjit::InvokeNode* call = nullptr;
+                const auto type = scalar ? asmjit::TypeId::kFloat32 : asmjit::TypeId::kFloat32x4;
+                const auto target = scalar ? libmTargetRegs.at (reinterpret_cast<const void*> (&strictSinCosF32))
+                                           : vectorMathTargetRegs.at ("sincos.v4.u10");
+                const asmjit::FuncSignature signature (asmjit::CallConvId::kCDecl, asmjit::FuncSignature::kNoVarArgs,
+                                                       type, type, asmjit::TypeId::kUIntPtr);
+                if (cc.invoke (asmjit::Out (call), target, signature) != asmjit::kErrorOk || call == nullptr)
+                {
+                    diagnostics.addError ({}, "AsmJit failed to emit the sincos call");
+                    return makeResultValueFail ("Native kernel emission failed");
+                }
+                call->set_arg (0, fp (inst.a));
+                call->set_arg (1, address);
+                call->set_ret (0, sine);
+                if (scalar)
+                    loadFloatFromMem (cosine, sleefScratch);
+                else
+                {
+                    loadVectorFromMem (cosine, sleefScratch);
+                    onValueRedefined (fn.blocks[i].insts[++j].result);
+                }
+            }
+            else
+                emitInstruction (fn, inst, static_cast<int> (i), static_cast<int> (j));
 
             // The IR is not SSA, so a value id can be written more than once
             // inside a single block - a fully unrolled loop rewrites its
@@ -656,6 +798,21 @@ ResultValue<YdspNativeArtifact> YdspAsmJitCodegenImpl<Traits>::emit (const asmji
         emitEndRelativeLoopSetup (static_cast<int> (i));
         emitLoopPointerSetup (static_cast<int> (i));
         emitLoopPointerAdvance (static_cast<int> (i));
+
+        if (ringBank)
+        {
+            // An initializer past its wrap point still gets one sample before the reset.
+            emitIntCompareToFlags (gp (fn.loops.front().induction), spanEnd);
+            branchOnFlags (YdspCond::kSignedLT, true, span);
+
+            for (const auto& [id, length] : ringLengths)
+            {
+                const auto bound = cc.new_gp32 ("ringLength");
+                cc.mov (bound, asmjit::Imm (length));
+                emitWrapInt (gp (id), gp (id), bound);
+            }
+        }
+
         emitTerminator (fn.blocks[i], static_cast<int> (i));
     }
 
@@ -723,7 +880,9 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
     integerCompareImmediates.clear();
     elidedIntegerConstants.clear();
     elidedFloatConstants.clear();
+    unsignedConversionSources.clear();
     zeroVectorSplats.clear();
+    packedGainLanes.clear();
     fusedProductSubtracts.clear();
     elidedNegations.clear();
 
@@ -756,6 +915,60 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
             local[static_cast<size_t> (value)] = false;
     });
 
+    if constexpr (! Traits::isX64)
+    {
+        // A64 can multiply by one lane. Pack loop-invariant gains from the
+        // same preheader instead of keeping a broadcast register per gain.
+        for (const auto& loop : fn.loops)
+        {
+            if (loop.unrolled || loop.headerBlock < 1 || loop.headerBlock + 1 >= loop.exitBlock
+                || loop.exitBlock > static_cast<int> (fn.blocks.size()))
+                continue;
+
+            std::vector<int> gains;
+            for (const auto& inst : fn.blocks[static_cast<size_t> (loop.headerBlock + 1)].insts)
+            {
+                if ((inst.op != YdspIrOp::mulF && inst.op != YdspIrOp::fmaF) || fn.laneCountOf (inst.result) != 4
+                    || inst.result == inst.a || fn.laneCountOf (inst.b) != 4
+                    || ! counts.definedOnce (inst.b) || counts.useCount (inst.b) != 1)
+                    continue;
+
+                const auto def = definitions[static_cast<size_t> (inst.b)];
+                if (def.first < 0 || valueTypes[static_cast<size_t> (inst.b)] != YdspValueType::float32Type)
+                    continue;
+
+                const auto& splat = fn.blocks[static_cast<size_t> (def.first)].insts[static_cast<size_t> (def.second)];
+                if (splat.op != YdspIrOp::vsplat)
+                    continue;
+
+                if (def.first < loop.headerBlock)
+                    gains.push_back (inst.b);
+                else if (def.first == loop.headerBlock + 1 && &splat + 1 == &inst && inst.result != splat.a)
+                    packedGainLanes.emplace (inst.b, std::make_pair (splat.a, 0));
+            }
+
+            if (gains.size() < 16)
+                continue;
+
+            std::sort (gains.begin(), gains.end(), [&] (int a, int b)
+            {
+                return definitions[static_cast<size_t> (a)] < definitions[static_cast<size_t> (b)];
+            });
+            int block = -1, group = -1, lane = 0;
+            for (const int gain : gains)
+            {
+                const int defBlock = definitions[static_cast<size_t> (gain)].first;
+                if (block != defBlock || lane == 4)
+                {
+                    group = gain;
+                    block = defBlock;
+                    lane = 0;
+                }
+                packedGainLanes.emplace (gain, std::make_pair (group, lane++));
+            }
+        }
+    }
+
     // The last instruction of the block being planned that defines each value
     std::vector<int> lastDefinitionInBlock (fn.valueTypes.size(), -1);
 
@@ -772,6 +985,21 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
             const auto& inst = insts[i];
             const YdspInstPosition position { static_cast<int> (b), static_cast<int> (i) };
 
+            if constexpr (! Traits::isX64)
+            {
+                // FCVTZU maps negatives and NaNs to zero. The bound keeps the result in signed range.
+                if (inst.op == YdspIrOp::selectB && i + 1 < insts.size() && floatZeroLiterals.contains (inst.c)
+                    && counts.definedOnce (inst.result) && counts.useCount (inst.result) == 1)
+                {
+                    const auto& cast = insts[i + 1];
+                    const auto cmp = fusedSelectCompares.find (position);
+                    if (cast.op == YdspIrOp::ftoi && cast.boundedFloatToInt && cast.a == inst.result
+                        && valueTypes[cast.result] == YdspValueType::int32Type && cmp != fusedSelectCompares.end()
+                        && cmp->second.op == YdspIrOp::geF && cmp->second.a == inst.b && cmp->second.b == inst.c)
+                        unsignedConversionSources.emplace (inst.result, inst.b);
+                }
+            }
+
             const bool arrayLoad = inst.op == YdspIrOp::loadStateArrayF || inst.op == YdspIrOp::loadStateArrayI;
             const bool arrayStore = inst.op == YdspIrOp::storeStateArrayF || inst.op == YdspIrOp::storeStateArrayI;
             if (arrayLoad || arrayStore)
@@ -785,7 +1013,7 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
                 {
                     const int64_t offset = static_cast<int64_t> (stateArrayBase (type, inst.memIndex)) + index->second * bytes;
                     const bool encodable = Traits::isX64 ? offset >= 0 && offset <= std::numeric_limits<int32_t>::max()
-                                                        : offset >= 0 && offset <= 4095 * accessBytes && offset % accessBytes == 0;
+                                                        : offset >= 0 && offset <= 0xFFFFFF && (offset % accessBytes == 0 || offset <= 255);
                     if (encodable)
                     {
                         arrayDisplacements.emplace (position, static_cast<int32_t> (offset));
@@ -798,7 +1026,9 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
                 const auto value = literal->second;
                 const bool fusedCompare = isIntComparison (inst.op)
                     && counts.definedOnce (inst.result) && elidedCompares.count (position) != 0;
-                bool encodable = false;
+                bool encodable = ! Traits::isX64 && (inst.op == YdspIrOp::shlI || inst.op == YdspIrOp::shrI)
+                              && ! isVectorValue (inst.b) && value >= 1
+                              && value <= (valueTypes[inst.result] == YdspValueType::int64Type && ! isVectorValue (inst.result) ? 63 : 31);
                 if (! isVectorValue (inst.result)
                     && (fusedCompare || (! inst.saturatingIntegerArithmetic && (inst.op == YdspIrOp::addI || inst.op == YdspIrOp::subI)) || inst.op == YdspIrOp::andI))
                 {
@@ -856,6 +1086,7 @@ void YdspAsmJitCodegenImpl<Traits>::planOperandLowering (const YdspIrFunction& f
 
             if (supportsZeroVector()
                 && inst.op == YdspIrOp::vsplat
+                && packedGainLanes.count (inst.result) == 0
                 && inst.result >= 0
                 && inst.a >= 0
                 && static_cast<size_t> (inst.a) < remainingUses.size())
@@ -1311,10 +1542,11 @@ void YdspAsmJitCodegenImpl<Traits>::planCompareFusion (const YdspIrFunction& fn)
 //==============================================================================
 
 template <typename Traits>
-void YdspAsmJitCodegenImpl<Traits>::computeLoopScopes (const YdspIrFunction& fn)
+std::vector<bool> YdspAsmJitCodegenImpl<Traits>::computeLoopScopes (const YdspIrFunction& fn)
 {
     const auto numBlocks = static_cast<int> (fn.blocks.size());
     blockLoopScope.assign (fn.blocks.size(), -1);
+    std::vector<bool> rampEligible (fn.loops.size(), false);
 
     for (size_t l = 0; l < fn.loops.size(); ++l)
     {
@@ -1342,15 +1574,30 @@ void YdspAsmJitCodegenImpl<Traits>::computeLoopScopes (const YdspIrFunction& fn)
         if (! entersThroughPreheader)
             continue;
 
-        // The outermost loop wins: an inner loop's blocks are already claimed.
+        bool hasCall = false;
+
+        // Keep a ring bank's bases local to its stage, not live across sibling banks.
+        const bool ringBank = ! Traits::isX64 && exit == header + 2
+                           && std::count_if (fn.blocks[header + 1].insts.begin(), fn.blocks[header + 1].insts.end(),
+                                             [] (const auto& inst) { return inst.op == YdspIrOp::advanceWrapI; }) > 1;
         for (int b = header; b < exit; ++b)
         {
             auto& scope = blockLoopScope[static_cast<size_t> (b)];
 
-            if (scope < 0 || fn.loops[static_cast<size_t> (scope)].headerBlock > header)
+            if (ringBank || scope < 0 || fn.loops[static_cast<size_t> (scope)].headerBlock > header)
                 scope = static_cast<int> (l);
+
+            if (! hasCall)
+            {
+                const auto& insts = fn.blocks[static_cast<size_t> (b)].insts;
+                hasCall = std::any_of (insts.begin(), insts.end(), [] (const auto& inst) { return mayCallFunction (inst.op); });
+            }
         }
+
+        rampEligible[l] = ! hasCall;
     }
+
+    return rampEligible;
 }
 
 template <typename Traits>
@@ -1412,6 +1659,7 @@ void YdspAsmJitCodegenImpl<Traits>::planFlagReuse (const YdspIrFunction& fn)
             case YdspIrOp::movB:
             case YdspIrOp::loadBlockSize:
             case YdspIrOp::loadSampleRate:
+            case YdspIrOp::loadContext:
             case YdspIrOp::loadParam:
             case YdspIrOp::storeParam:
             case YdspIrOp::loadParamOut:
@@ -2044,7 +2292,7 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
         }
 
         // Collect candidate state-array and stream accesses indexed by loop.induction
-        // (or by a loop-invariant offset + loop.induction for streams).
+        // or by a loop-invariant offset + loop.induction.
         // Key: (kindInt, baseOrSlot, isInput, offsetValue)
         using PtrKey = std::tuple<int, int, bool, int>;
 
@@ -2085,8 +2333,15 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
 
                 if (isArrayLoad || isArrayStore)
                 {
+                    int offsetVal = -1;
                     if (inst.a != loop.induction)
-                        continue;
+                    {
+                        const auto offset = streamOffsets.find (inst.a);
+                        if (offset == streamOffsets.end() || offset->second.block != b || offset->second.instIndex >= i
+                            || ! insts[offset->second.instIndex].overflowFreeIntegerArithmetic)
+                            continue;
+                        offsetVal = offset->second.baseValue;
+                    }
 
                     const int valueId = isArrayLoad ? inst.result : inst.b;
 
@@ -2097,13 +2352,14 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
                     const uint32_t elemBytes = is64BitValueType (type) ? 8u : 4u;
                     const int baseOffset = stateArrayBase (type, inst.memIndex);
 
-                    const PtrKey key { 0, baseOffset, false, -1 };
+                    const PtrKey key { 0, baseOffset, false, offsetVal };
                     auto& entry = candidates[key];
 
                     if (entry.positions.empty())
                     {
                         entry.pointer.kind = LoopPointer::Kind::stateArray;
                         entry.pointer.baseOffset = baseOffset;
+                        entry.pointer.offsetValue = offsetVal;
                         entry.pointer.elemBytes = elemBytes;
                     }
                     else if (entry.pointer.elemBytes != elemBytes)
@@ -2112,6 +2368,8 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
                     }
 
                     entry.positions.push_back (pos);
+                    if (offsetVal >= 0)
+                        entry.replacedOffsetValues.push_back (inst.a);
                     entry.refs += referenceCost (b);
                     continue;
                 }
@@ -2199,7 +2457,11 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
             return a.positions.size() > b.positions.size();
         });
 
-        const size_t maxPointers = Traits::isX64 ? (hasCall ? 3u : 6u) : (hasCall ? 6u : 12u);
+        const bool denseTaps = std::count_if (selected.begin(), selected.end(), [] (const auto& c)
+        {
+            return c.pointer.kind == LoopPointer::Kind::stateArray && c.pointer.offsetValue >= 0;
+        }) >= 8;
+        const size_t maxPointers = Traits::isX64 ? (hasCall ? 3u : 6u) : (hasCall ? 6u : (denseTaps ? 18u : 12u));
 
         if (selected.size() > maxPointers)
             selected.resize (maxPointers);
@@ -2232,6 +2494,9 @@ void YdspAsmJitCodegenImpl<Traits>::planLoopPointers (const YdspIrFunction& fn)
 
             for (const int offVal : cand.replacedOffsetValues)
                 ++replacedOffsetUseCount[offVal];
+
+            // The preheader reads the offset from its register, even a literal the add folds.
+            elidedIntegerConstants.erase (cand.pointer.offsetValue);
 
             plan.pointers.push_back (cand.pointer);
         }
@@ -2409,52 +2674,12 @@ typename YdspAsmJitCodegenImpl<Traits>::YdspMem YdspAsmJitCodegenImpl<Traits>::r
 }
 
 template <typename Traits>
-void YdspAsmJitCodegenImpl<Traits>::prepareRampConsts (const YdspIrFunction& fn)
+void YdspAsmJitCodegenImpl<Traits>::prepareRampConsts (const YdspIrFunction& fn, const std::vector<bool>& rampEligible)
 {
     vrampRegs.clear();
     loopRampConsts.clear();
 
     const int numBlocks = static_cast<int> (fn.blocks.size());
-    std::vector<bool> loopEligible (fn.loops.size(), false);
-    std::vector<bool> loopHasCall (fn.loops.size(), false);
-
-    for (size_t l = 0; l < fn.loops.size(); ++l)
-    {
-        const auto& loop = fn.loops[l];
-        const int header = loop.headerBlock;
-        const int exit = std::min (loop.exitBlock, numBlocks);
-
-        if (loop.unrolled || header < 1 || exit <= header)
-            continue;
-
-        const auto& preheader = fn.blocks[static_cast<size_t> (header) - 1];
-        bool entersThroughPreheader = preheader.term == YdspIrTerm::fallthrough
-                                   || (preheader.term == YdspIrTerm::branch && preheader.termTarget == header);
-
-        for (int b = 0; b < numBlocks && entersThroughPreheader; ++b)
-        {
-            const auto& block = fn.blocks[static_cast<size_t> (b)];
-            const bool inside = b >= header && b < exit;
-
-            for (const int target : { block.termTarget, block.termTarget2, block.term == YdspIrTerm::fallthrough ? b + 1 : -1 })
-                if (! inside && b != header - 1 && target >= header && target < exit)
-                    entersThroughPreheader = false;
-        }
-
-        loopEligible[l] = entersThroughPreheader;
-
-        if (! entersThroughPreheader)
-            continue;
-
-        for (int b = header; b < exit && ! loopHasCall[l]; ++b)
-            for (const auto& inst : fn.blocks[static_cast<size_t> (b)].insts)
-                if (mayCallFunction (inst.op))
-                {
-                    loopHasCall[l] = true;
-                    break;
-                }
-    }
-
     std::unordered_map<int, YdspFp> loopRampReg;
     std::vector<YdspInstPosition> topLevelRamps;
     double topLevelReferences = 0.0;
@@ -2479,7 +2704,7 @@ void YdspAsmJitCodegenImpl<Traits>::prepareRampConsts (const YdspIrFunction& fn)
 
             for (size_t l = 0; l < fn.loops.size(); ++l)
             {
-                if (! loopEligible[l] || loopHasCall[l])
+                if (! rampEligible[l])
                     continue;
 
                 const auto& loop = fn.loops[l];
@@ -2579,18 +2804,24 @@ template <typename Traits>
 typename YdspAsmJitCodegenImpl<Traits>::YdspGp YdspAsmJitCodegenImpl<Traits>::integerSaturationLimit (const YdspGp& a, const YdspGp& b, bool multiply)
 {
     const bool wide = a.is_gp64();
-    const auto sign = wide ? cc->new_gp64 ("overflowSign") : cc->new_gp32 ("overflowSign");
-    const auto shift = wide ? cc->new_gp64 ("overflowShift") : cc->new_gp32 ("overflowShift");
+    const auto sign = ! Traits::isX64 && ! multiply ? a : (wide ? cc->new_gp64 ("overflowSign") : cc->new_gp32 ("overflowSign"));
     const auto maximum = wide ? cc->new_gp64 ("overflowMax") : cc->new_gp32 ("overflowMax");
     const auto limit = wide ? cc->new_gp64 ("overflowLimit") : cc->new_gp32 ("overflowLimit");
     if (multiply)
         intBinary (YdspIrOp::xorI, sign, a, b);
-    else
-        moveGp (sign, a);
-    cc->mov (shift, asmjit::Imm (wide ? 63 : 31));
-    intBinary (YdspIrOp::shrI, sign, sign, shift);
+    if constexpr (Traits::isX64)
+    {
+        const auto shift = wide ? cc->new_gp64 ("overflowShift") : cc->new_gp32 ("overflowShift");
+        if (! multiply)
+            moveGp (sign, a);
+        cc->mov (shift, asmjit::Imm (wide ? 63 : 31));
+        intBinary (YdspIrOp::shrI, sign, sign, shift);
+    }
     cc->mov (maximum, asmjit::Imm (wide ? std::numeric_limits<int64_t>::max() : std::numeric_limits<int32_t>::max()));
-    intBinary (YdspIrOp::xorI, limit, sign, maximum);
+    if constexpr (Traits::isX64)
+        intBinary (YdspIrOp::xorI, limit, sign, maximum);
+    else
+        cc->eor (limit, maximum, sign, asmjit::arm::Shift (asmjit::arm::ShiftOp::kASR, wide ? 63 : 31));
     return limit;
 }
 
@@ -2612,6 +2843,7 @@ template <typename Traits>
 void YdspAsmJitCodegenImpl<Traits>::emitInstruction (const YdspIrFunction& fn, const YdspIrInst& inst, int blockIndex, int instIndex)
 {
     const YdspInstPosition position { blockIndex, instIndex };
+    const ScopedValueSetter<int> width (activeVectorWidth, vectorWidthOf (inst));
 
     if (emitPlannedLowering (fn, inst, position))
         return;
@@ -2629,6 +2861,38 @@ void YdspAsmJitCodegenImpl<Traits>::emitInstruction (const YdspIrFunction& fn, c
 template <typename Traits>
 bool YdspAsmJitCodegenImpl<Traits>::emitPlannedLowering (const YdspIrFunction&, const YdspIrInst& inst, YdspInstPosition position)
 {
+    if constexpr (! Traits::isX64)
+    {
+        if (inst.op == YdspIrOp::vsplat || inst.op == YdspIrOp::mulF || inst.op == YdspIrOp::fmaF)
+        {
+            const auto gain = packedGainLanes.find (inst.op == YdspIrOp::vsplat ? inst.result : inst.b);
+            if (gain != packedGainLanes.end())
+            {
+                const auto [group, lane] = gain->second;
+                if (inst.op == YdspIrOp::vsplat)
+                {
+                    if (group == inst.a)
+                        return true;
+                    if (lane == 0)
+                        emitSplatFloat (fp (group), fp (inst.a));
+                    else
+                        cc->ins (fp (group).s (lane), fp (inst.a).s (0));
+                    return true;
+                }
+                const auto dst = fp (inst.result);
+                if (inst.op == YdspIrOp::mulF)
+                    cc->fmul (dst.s4(), fp (inst.a).s4(), fp (group).s (lane));
+                else
+                {
+                    if (dst != fp (inst.c))
+                        moveVector (dst, fp (inst.c));
+                    cc->fmla (dst.s4(), fp (inst.a).s4(), fp (group).s (lane));
+                }
+                return true;
+            }
+        }
+    }
+
     if ((inst.op == YdspIrOp::constI && elidedIntegerConstants.count (inst.result) != 0)
         || (inst.op == YdspIrOp::constF && elidedFloatConstants.count (inst.result) != 0)
         || elidedNegations.count (position) != 0
@@ -2669,7 +2933,8 @@ bool YdspAsmJitCodegenImpl<Traits>::emitPlannedLowering (const YdspIrFunction&, 
     {
         const bool load = inst.op == YdspIrOp::loadStateArrayF || inst.op == YdspIrOp::loadStateArrayI;
         const int value = load ? inst.result : inst.b;
-        const auto mem = memPtr (stateArraysReg, displacement->second);
+        const int accessBytes = isVectorValue (value) ? 16 : (is64BitValueType (valueTypes[static_cast<size_t> (value)]) ? 8 : 4);
+        const auto mem = emitArrayElementMem (displacement->second, accessBytes);
 
         if (isVectorValue (value))
         {
@@ -2713,7 +2978,15 @@ bool YdspAsmJitCodegenImpl<Traits>::emitPlannedLowering (const YdspIrFunction&, 
         }
         else
         {
-            if (inst.op == YdspIrOp::addI)
+            if (inst.op == YdspIrOp::shlI && ! isVectorValue (inst.result))
+                cc->lsl (gp (inst.result), gp (inst.a), asmjit::Imm (immediate->second));
+            else if (inst.op == YdspIrOp::shrI && ! isVectorValue (inst.result))
+                cc->asr (gp (inst.result), gp (inst.a), asmjit::Imm (immediate->second));
+            else if (inst.op == YdspIrOp::shlI)
+                cc->shl (fp (inst.result).s4(), fp (inst.a).s4(), asmjit::Imm (immediate->second));
+            else if (inst.op == YdspIrOp::shrI)
+                cc->sshr (fp (inst.result).s4(), fp (inst.a).s4(), asmjit::Imm (immediate->second));
+            else if (inst.op == YdspIrOp::addI)
                 cc->add (gp (inst.result), gp (inst.a), asmjit::Imm (immediate->second));
             else if (inst.op == YdspIrOp::subI)
                 cc->sub (gp (inst.result), gp (inst.a), asmjit::Imm (immediate->second));
@@ -3000,15 +3273,6 @@ bool YdspAsmJitCodegenImpl<Traits>::emitFloatArithmetic (const YdspIrFunction&, 
 
             return true;
 
-        case YdspIrOp::modF:
-        {
-            floatBinary (YdspIrOp::divF, fp (inst.result), fp (inst.a), fp (inst.b));
-            roundFloat (fp (inst.result), 3);
-            floatBinary (YdspIrOp::mulF, fp (inst.result), fp (inst.result), fp (inst.b));
-            floatBinary (YdspIrOp::subF, fp (inst.result), fp (inst.a), fp (inst.result));
-            return true;
-        }
-
         case YdspIrOp::negF:
         case YdspIrOp::absF:
         case YdspIrOp::sqrtF:
@@ -3233,12 +3497,53 @@ bool YdspAsmJitCodegenImpl<Traits>::emitValue (const YdspIrFunction&, const Ydsp
             moveFloat (fp (inst.result), sampleRateReg);
             return true;
 
+        case YdspIrOp::loadSampleField:
+        case YdspIrOp::loadSample:
+        {
+            const bool audio = inst.op == YdspIrOp::loadSample;
+            const auto base = cc->new_gp64 ("samples");
+            loadGpFromMem (base, memPtr (ctxReg, (isEventHandler ? 88 : 72) + YdspContextField::samples));
+            const auto slot = cc->new_gp64 ("sampleSlot");
+            emitExtendInt (slot, gp (audio ? inst.b : inst.a));
+            // Native descriptors occupy three eight-byte words.
+            if constexpr (Traits::isX64)
+            {
+                cc->lea (slot, memPtrIndexed (slot, slot, 1, 0));
+                cc->lea (base, memPtrIndexed (base, slot, 3, 0));
+            }
+            else
+            {
+                cc->add (slot, slot, slot, asmjit::arm::Shift (asmjit::arm::ShiftOp::kLSL, 1));
+                cc->add (base, base, slot, asmjit::arm::Shift (asmjit::arm::ShiftOp::kLSL, 3));
+            }
+            if (audio)
+            {
+                loadGpFromMem (base, memPtr (base, 16));
+                loadFloatFromMem (fp (inst.result), memPtrIndexed (base, gp (inst.a), 2, 0));
+            }
+            else if (inst.memIndex == offsetof (YdspKernelSample, sourceRate))
+                loadFloatFromMem (fp (inst.result), memPtr (base, inst.memIndex));
+            else
+                loadGpFromMem (gp (inst.result), memPtr (base, inst.memIndex));
+            return true;
+        }
+
+        case YdspIrOp::loadContext:
+        {
+            const auto field = memPtr (ctxReg, (isEventHandler ? 88 : 72) + inst.memIndex);
+            if (isFloatValueType (valueTypes[static_cast<size_t> (inst.result)]))
+                loadFloatFromMem (fp (inst.result), field);
+            else
+                loadGpFromMem (gp (inst.result), field);
+            return true;
+        }
+
         case YdspIrOp::loadEventFieldF:
-            loadFloatFromMem (fp (inst.result), memPtr (eventCtxReg, nativeEventPayloadOffset (inst.memIndex)));
+            loadFloatFromMem (fp (inst.result), memPtr (ctxReg, nativeEventPayloadOffset (inst.memIndex)));
             return true;
 
         case YdspIrOp::loadEventFieldI:
-            loadGpFromMem (gp (inst.result), memPtr (eventCtxReg, nativeEventPayloadOffset (inst.memIndex)));
+            loadGpFromMem (gp (inst.result), memPtr (ctxReg, nativeEventPayloadOffset (inst.memIndex)));
             return true;
 
         case YdspIrOp::storeEventFieldF:
@@ -3248,6 +3553,30 @@ bool YdspAsmJitCodegenImpl<Traits>::emitValue (const YdspIrFunction&, const Ydsp
         case YdspIrOp::storeEventFieldI:
             storeGpToMem (memPtr (outputEventsReg, nativeEventPayloadOffset (inst.memIndex)), gp (inst.a));
             return true;
+
+        case YdspIrOp::fft:
+        case YdspIrOp::ifft:
+        {
+            auto target = cc->new_gp64 ("transformFn");
+            auto plans = cc->new_gp64 ("transforms");
+            auto index = cc->new_gp32 ("planIndex");
+            auto inverse = cc->new_gp32 ("inverse");
+            loadGpFromMem (target, memPtr (ctxReg, nativeTransformOff));
+            loadGpFromMem (plans, memPtr (ctxReg, nativeTransformsOff));
+            cc->mov (index, asmjit::Imm (inst.memIndex));
+            cc->mov (inverse, asmjit::Imm (inst.op == YdspIrOp::ifft ? 1 : 0));
+
+            asmjit::InvokeNode* node = nullptr;
+            const auto signature = asmjit::FuncSignature::build<void, void*, void*, int32_t, int32_t>();
+            if (cc->invoke (asmjit::Out (node), target, signature) == asmjit::kErrorOk && node != nullptr)
+            {
+                node->set_arg (0, plans);
+                node->set_arg (1, stateArraysReg);
+                node->set_arg (2, index);
+                node->set_arg (3, inverse);
+            }
+            return true;
+        }
 
         case YdspIrOp::traceInt:
         case YdspIrOp::traceFloat:
@@ -3316,6 +3645,14 @@ bool YdspAsmJitCodegenImpl<Traits>::emitConversion (const YdspIrFunction&, const
             return true;
 
         case YdspIrOp::ftoi:
+            if constexpr (! Traits::isX64)
+            {
+                if (const auto it = unsignedConversionSources.find (inst.a); it != unsignedConversionSources.end())
+                {
+                    cc->fcvtzu (gp (inst.result), fp (it->second));
+                    return true;
+                }
+            }
             if (isVectorValue (inst.result))
                 vectorFloatToInt (fp (inst.result), fp (inst.a), inst.boundedFloatToInt);
             else
@@ -3379,6 +3716,10 @@ bool YdspAsmJitCodegenImpl<Traits>::emitConversion (const YdspIrFunction&, const
 
         case YdspIrOp::selectB:
         {
+            if constexpr (! Traits::isX64)
+                if (unsignedConversionSources.contains (inst.result))
+                    return true;
+
             if (isVectorValue (inst.result))
             {
                 if (isFloatValueType (valueTypes[static_cast<size_t> (inst.result)]))
@@ -3410,12 +3751,11 @@ bool YdspAsmJitCodegenImpl<Traits>::emitConversion (const YdspIrFunction&, const
                     && emitSelectFloatOnFloatCompare (compare.op, fp (compare.a), fp (compare.b), fp (inst.result), fp (inst.b), fp (inst.c)))
                     return true;
 
+                auto cond = conditionForComparison<YdspCond> (compare.op);
                 if (isFloatComparison (compare.op))
-                    emitFloatCompareToFlags (fp (compare.a), fp (compare.b));
+                    cond = emitFloatPredicate (cond, fp (compare.a), fp (compare.b));
                 else
                     emitPlannedIntCompareToFlags (compare);
-
-                const auto cond = conditionForComparison<YdspCond> (compare.op);
 
                 if (isFloatResult)
                     emitSelectFloatOnFlags (cond, fp (inst.result), fp (inst.b), fp (inst.c));
@@ -3569,6 +3909,17 @@ bool YdspAsmJitCodegenImpl<Traits>::emitLaneMovement (const YdspIrFunction&, con
         case YdspIrOp::vextractF:
             emitExtractFloat (fp (inst.result), fp (inst.a), inst.memIndex);
             return true;
+
+        case YdspIrOp::vslideF:
+            emitSlideFloat (fp (inst.result), fp (inst.a), fp (inst.b));
+            return true;
+
+        case YdspIrOp::vdeinterleaveF:
+            emitDeinterleaveFloat (fp (inst.result), fp (inst.a), fp (inst.b), inst.memIndex == 1);
+            return true;
+        case YdspIrOp::vinterleaveF:
+            emitInterleaveFloat (fp (inst.result), fp (inst.a), fp (inst.b), inst.memIndex == 1);
+            return true;
         default:
             return false;
     }
@@ -3597,9 +3948,35 @@ bool YdspAsmJitCodegenImpl<Traits>::emitMathCall (const YdspIrFunction& fn, cons
             emitTranscendentalCall (fn, inst, false);
             return true;
 
+        case YdspIrOp::fmodF:
+            if (! isVectorValue (inst.result) && valueTypes[inst.result] == YdspValueType::float32Type)
+            {
+                // For |x| < y the remainder is x, for y <= x < 2*y the exact x-y. All comparisons must reject unordered inputs.
+                const auto wrapped = cc->new_label();
+                const auto slow = cc->new_label();
+                const auto done = cc->new_label();
+                const auto remainder = newFp ("remainder");
+                floatUnary (YdspIrOp::absF, remainder, fp (inst.a), YdspValueType::float32Type);
+                emitFloatCompareToFlags (fp (inst.b), remainder);
+                branchOnFlags (Traits::isX64 ? YdspCond::kUnsignedGT : YdspCond::kSignedGT, false, wrapped);
+                moveFloat (fp (inst.result), fp (inst.a));
+                jump (done);
+                cc->bind (wrapped);
+                emitFloatCompareToFlags (fp (inst.a), fp (inst.b));
+                branchOnFlags (Traits::isX64 ? YdspCond::kUnsignedGE : YdspCond::kSignedGE, false, slow);
+                floatBinary (YdspIrOp::subF, remainder, fp (inst.a), fp (inst.b));
+                emitFloatCompareToFlags (fp (inst.b), remainder);
+                branchOnFlags (Traits::isX64 ? YdspCond::kUnsignedGT : YdspCond::kSignedGT, false, slow);
+                moveFloat (fp (inst.result), remainder);
+                jump (done);
+                cc->bind (slow);
+                emitTranscendentalCall (fn, inst, true);
+                cc->bind (done);
+                return true;
+            }
+            [[fallthrough]];
         case YdspIrOp::powF:
         case YdspIrOp::atan2F:
-        case YdspIrOp::fmodF:
             emitTranscendentalCall (fn, inst, true);
             return true;
 
@@ -3608,7 +3985,7 @@ bool YdspAsmJitCodegenImpl<Traits>::emitMathCall (const YdspIrFunction& fn, cons
             return true;
 
         case YdspIrOp::copysignF:
-            emitLibmBinary (&::copysignf, &::copysign, inst);
+            floatBinary (inst.op, fp (inst.result), fp (inst.a), fp (inst.b));
             return true;
 
         case YdspIrOp::signF:
@@ -3646,6 +4023,16 @@ bool YdspAsmJitCodegenImpl<Traits>::isVectorValue (int value) const noexcept
 }
 
 template <typename Traits>
+int YdspAsmJitCodegenImpl<Traits>::vectorWidthOf (const YdspIrInst& inst) const noexcept
+{
+    for (const int value : { inst.result, inst.b, inst.a, inst.c })
+        if (isVectorValue (value))
+            return valueLanes[static_cast<size_t> (value)];
+
+    return activeVectorWidth;
+}
+
+template <typename Traits>
 typename YdspAsmJitCodegenImpl<Traits>::YdspFp YdspAsmJitCodegenImpl<Traits>::newFpOfType (YdspValueType type, const char* name)
 {
     return type == YdspValueType::float64Type ? newFp64 (name) : newFp (name);
@@ -3658,6 +4045,8 @@ asmjit::Reg YdspAsmJitCodegenImpl<Traits>::newRegFor (const std::vector<YdspValu
 
     if (isVectorValue (inst.result))
     {
+        const ScopedValueSetter<int> width (activeVectorWidth, vectorWidthOf (inst));
+
         if (type == YdspValueType::int32Type || type == YdspValueType::boolType)
             return newIntVector ("v");
 
@@ -3882,8 +4271,11 @@ const SleefBinaryMathEntry* sleefBinaryEntry (YdspIrOp op) noexcept
     return nullptr;
 }
 
-String vectorMathSymbol (YdspIrOp op, bool fastMath)
+String vectorMathSymbol (const YdspIrInst& inst, bool fastMath)
 {
+    const auto op = inst.op;
+    if (op == YdspIrOp::powF && inst.vectorPowerBase != 0)
+        return inst.vectorPowerBase == 2 ? "exp2.v4.u10" : "exp10.v4.u10";
     if (const auto* entry = sleefUnaryEntry (op))
         return String (entry->name) + (fastMath && entry->hasU35 ? ".v4.u35" : ".v4.u10");
     if (const auto* entry = sleefBinaryEntry (op))
@@ -3907,10 +4299,14 @@ void visitNativeSymbols (Visitor&& visitor)
     for (const auto& entry : sleefBinaryMathTable)
         visit (entry);
 
+#if ! YUP_WASM
+    visitor ("exp2.v4.u10", reinterpret_cast<const void*> (&Sleef_exp2f4_u10));
+    visitor ("exp10.v4.u10", reinterpret_cast<const void*> (&Sleef_exp10f4_u10));
+    visitor ("sincos.v4.u10", reinterpret_cast<const void*> (&Sleef_sincosf4_u10));
+#endif
+    visitor ("sincos.f32.strict", reinterpret_cast<const void*> (&strictSinCosF32));
     visitor ("round.f32", reinterpret_cast<const void*> (&::roundf));
     visitor ("round.f64", reinterpret_cast<const void*> (static_cast<double (*) (double)> (&::round)));
-    visitor ("copysign.f32", reinterpret_cast<const void*> (&::copysignf));
-    visitor ("copysign.f64", reinterpret_cast<const void*> (static_cast<double (*) (double, double)> (&::copysign)));
     visitor ("emit", reinterpret_cast<const void*> (&ydspCommitOutputEvent));
     visitor ("traceInt", reinterpret_cast<const void*> (&ydspTraceInt));
     visitor ("traceFloat", reinterpret_cast<const void*> (&ydspTraceFloat));
@@ -3970,21 +4366,40 @@ void YdspAsmJitCodegenImpl<Traits>::materializeMathCallTargets (const YdspIrFunc
 
     for (const auto& block : fn.blocks)
     {
-        for (const auto& inst : block.insts)
+        const YdspIrInst* deferred = nullptr;
+        for (size_t i = 0; i < block.insts.size(); ++i)
         {
+            const auto& inst = block.insts[i];
+            if (&inst == deferred)
+                continue;
+            if (const auto* partner = strictScalarSinCosPartner (fn, block, i))
+            {
+                targets.insert (reinterpret_cast<void*> (&strictSinCosF32));
+                deferred = partner;
+                continue;
+            }
+            if (fn.isStrictSinCosPair (block, i))
+            {
+                vectorMathTargetRegs.try_emplace ("sincos.v4.u10");
+                ++i;
+                continue;
+            }
             if (inst.result < 0)
                 continue;
 
             if (isVectorValue (inst.result))
             {
-                const auto symbol = vectorMathSymbol (inst.op, fn.fastMath);
+                const auto symbol = vectorMathSymbol (inst, fn.fastMath);
                 if (symbol.isNotEmpty())
                     vectorMathTargetRegs.try_emplace (symbol);
                 continue;
             }
 
-            const auto is64 = inst.a >= 0 && valueTypes[static_cast<size_t> (inst.a)] == YdspValueType::float64Type;
-            const bool useDouble = is64 || ! fn.fastMath;
+            // Asked for calls only: `a` is a slot, not a value, in a state or parameter access
+            const auto useDouble = [&]
+            {
+                return ! fn.fastMath || valueTypes[static_cast<size_t> (inst.a)] == YdspValueType::float64Type;
+            };
 
             void* fnPtr = nullptr;
 
@@ -4007,7 +4422,7 @@ void YdspAsmJitCodegenImpl<Traits>::materializeMathCallTargets (const YdspIrFunc
                 case YdspIrOp::log10F:
                 {
                     if (const auto* entry = sleefUnaryEntry (inst.op))
-                        fnPtr = useDouble ? reinterpret_cast<void*> (entry->libmF64) : reinterpret_cast<void*> (entry->libmF32);
+                        fnPtr = useDouble() ? reinterpret_cast<void*> (entry->libmF64) : reinterpret_cast<void*> (entry->libmF32);
                     break;
                 }
 
@@ -4016,18 +4431,13 @@ void YdspAsmJitCodegenImpl<Traits>::materializeMathCallTargets (const YdspIrFunc
                 case YdspIrOp::fmodF:
                 {
                     if (const auto* entry = sleefBinaryEntry (inst.op))
-                        fnPtr = useDouble ? reinterpret_cast<void*> (entry->libmF64) : reinterpret_cast<void*> (entry->libmF32);
+                        fnPtr = useDouble() ? reinterpret_cast<void*> (entry->libmF64) : reinterpret_cast<void*> (entry->libmF32);
                     break;
                 }
 
                 case YdspIrOp::roundF:
-                    fnPtr = useDouble ? reinterpret_cast<void*> (static_cast<double (*) (double)> (&::round))
-                                      : reinterpret_cast<void*> (&::roundf);
-                    break;
-
-                case YdspIrOp::copysignF:
-                    fnPtr = useDouble ? reinterpret_cast<void*> (static_cast<double (*) (double, double)> (&::copysign))
-                                      : reinterpret_cast<void*> (&::copysignf);
+                    fnPtr = useDouble() ? reinterpret_cast<void*> (static_cast<double (*) (double)> (&::round))
+                                        : reinterpret_cast<void*> (&::roundf);
                     break;
 
                 default:
@@ -4200,12 +4610,14 @@ void YdspAsmJitCodegenImpl<Traits>::emitTranscendentalCall (const YdspIrFunction
         return;
     }
 
-    const auto vectorSymbol = vectorMathSymbol (inst.op, fn.fastMath);
+    const auto vectorSymbol = vectorMathSymbol (inst, fn.fastMath);
 
     if (vectorSymbol.isEmpty())
         return;
 
-    const auto a = fp (inst.a);
+    const bool fixedBase = inst.op == YdspIrOp::powF && inst.vectorPowerBase != 0;
+    isBinary = isBinary && ! fixedBase;
+    const auto a = fp (fixedBase ? inst.b : inst.a);
     const auto b = isBinary ? fp (inst.b) : YdspFp();
 
     if (activeVectorWidth == 4)
@@ -4369,14 +4781,13 @@ void YdspAsmJitCodegenImpl<Traits>::emitTerminator (const YdspIrBlock& sourceBlo
                     return;
                 }
 
+                auto cond = conditionForComparison<YdspCond> (compare.op);
                 if (endRelative != endRelativeLoops.end())
                     cc->cmp (gp (endRelative->induction), asmjit::Imm (0));
                 else if (isFloatComparison (compare.op))
-                    emitFloatCompareToFlags (fp (compare.a), fp (compare.b));
+                    cond = emitFloatPredicate (cond, fp (compare.a), fp (compare.b));
                 else
                     emitPlannedIntCompareToFlags (compare);
-
-                const auto cond = conditionForComparison<YdspCond> (compare.op);
 
                 if (isNextBlock (block.termTarget))
                 {

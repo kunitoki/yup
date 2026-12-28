@@ -497,6 +497,10 @@ auto stream = config.createInputStream();
 
 ### `yup_add_embedded_binary_resources`
 
+For files and folders owned by a module, the [module declaration](module-format.md)
+also supports `bundledResources`. It generates a header-only table of paths
+and bytes, without a separate library or manually assigned symbol names.
+
 ```cmake
 yup_add_embedded_binary_resources(<library_name>
     OUT_DIR        <subdir>
@@ -733,6 +737,7 @@ yup_add_ydsp_patch(<library_name>
     PATCH        <file.ydsp | file.ydsp-project>
     [CLASS_NAME  <name>]
     [MAIN        <name>]
+    [C11_TARGET  portable|avx2]
     [OPTIONS     <option>...])
 ```
 
@@ -752,7 +757,8 @@ core of a plugin.
 | `PATCH` | The patch, or the manifest of a project. |
 | `CLASS_NAME` | The name of the class and of the generated files, the name of the patch file by default. A C identifier, unique among the patches of the build: the kernels are functions named after it. |
 | `MAIN` | Of a project: the processor or graph to run, in the place of its `main`. |
-| `OPTIONS` | Options of [`yup_dsp_compiler generate`](../audio/ydsp/command-line.md#generated-c): `--no-fast-math`, `--trace`, `--no-line-directives`. |
+| `C11_TARGET` | `portable` (default) or `avx2`. The latter adds `-mavx2 -mfma`, or `/arch:AVX2` with MSVC, only to the generated C kernels. Use only for x86-64 deployment CPUs with AVX2 and FMA. |
+| `OPTIONS` | Options of [`yup_dsp_compiler generate`](../audio/ydsp/command-line.md#generated-c): `--no-fast-math`, `--loop-schedule <policy>`, `--trace`, `--no-line-directives`. |
 
 #### When it runs
 

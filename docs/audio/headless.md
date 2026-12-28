@@ -24,9 +24,7 @@ None of these modules depends on `yup_gui` or `yup_graphics`:
 ## A console target
 
 Pass `TARGET_CONSOLE ON` to `yup_standalone_app`: the target is built without the
-windowing backend and, on macOS, without an application bundle. The
-[console example](https://github.com/kunitoki/yup/tree/main/examples/console) is
-the smallest such target.
+windowing backend and, on macOS, without an application bundle.
 
 ```cmake
 yup_standalone_app (

@@ -24,6 +24,19 @@
 namespace yup
 {
 
+/** A real FFT between N samples and N interleaved complex bins.
+    Both byte offsets are relative to the current voice's stateArrays. */
+struct YdspTransform
+{
+    /** The real transform lengths supported by FFTProcessor. */
+    static bool supportsSize (int n) noexcept { return n >= 64 && n <= 65536 && isPowerOfTwo (n); }
+
+    int size = 0;
+    int inputOffset = 0;
+    int outputOffset = 0;
+    bool inverse = false; /**< Read the spectrum and normalize the output by N. */
+};
+
 //==============================================================================
 /** Everything a YdspAudioGraph is built from, besides the kernels themselves.
 
@@ -61,7 +74,12 @@ struct YdspGraphDescription
         String inputName;
 
         /** Kernel table index by eventShapeIndex(), or -1 without a handler. */
-        std::array<int, numProcessorEventShapes> handlers { -1, -1, -1, -1, -1, -1, -1 };
+        std::array<int, numProcessorEventShapes> handlers = []
+        {
+            std::array<int, numProcessorEventShapes> slots;
+            slots.fill (-1);
+            return slots;
+        }();
     };
 
     /** A compiled kernel: the process or the init function of a processor. */
@@ -75,6 +93,7 @@ struct YdspGraphDescription
         int batchInt32Scalars = 0;
         bool isInit = false;
         bool overwritesOutputs = false;
+        bool readsOverwrittenInputs = false; /**< A sample reads an input after writing the output of the same index. */
         int numInputs = 0;
         int numOutputs = 0;
         int numParams = 0;
@@ -83,6 +102,9 @@ struct YdspGraphDescription
         size_t stateScalarSize = 0;
         int activityByteOffset = -1;
         std::vector<EventHandlerTable> eventHandlerTables;
+        std::vector<YdspPersistentState> persistentState;
+        bool batchAutomation = false; /**< Permit grouped voice reductions across stepped controls. */
+        std::vector<YdspTransform> transforms; /**< Process call sites in plan index order. */
     };
 
     /** A node of the graph: an instance of a processor. */
@@ -102,6 +124,7 @@ struct YdspGraphDescription
         std::vector<YdspConstValue> paramDefaults;
         std::vector<String> paramPublicNames; /**< Empty unless the node stands for several fused ones. */
         std::vector<String> meterPublicNames; /**< Empty unless the node stands for several fused ones. */
+        int feedbackRegion = -1; /**< Contiguous host-frame schedule, or -1 for block processing. */
     };
 
     /** A stream connection. A node of -1 is the graph boundary. */
@@ -112,6 +135,7 @@ struct YdspGraphDescription
         int dstNode = -1;
         int dstStream = 0;
         int delaySamples = 0; /**< Written by the patch, plus the latency compensation. */
+        bool fromVoiceMix = false; /**< Read the bank sum even when returning to the same bank. */
     };
 
     /** A graph parameter driving a node parameter. */
@@ -157,9 +181,11 @@ struct YdspGraphDescription
     /** Checks that the indices, the counts and the sizes of the description agree,
         so a graph is built and run from it without reading out of bounds.
 
+        @param persistentSlots If supplied, receives the validated reload layout
+            in qualified name order, with byte offsets relative to graph state.
         @return Success, or the first inconsistency found.
     */
-    Result validate() const;
+    Result validate (std::vector<YdspPersistentState>* persistentSlots = nullptr) const;
 
     std::vector<Processor> processors;
     std::vector<Kernel> kernels;

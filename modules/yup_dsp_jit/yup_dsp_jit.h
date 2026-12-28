@@ -34,6 +34,7 @@
 
     dependencies:         yup_core yup_yaml yup_dsp yup_audio_basics yup_audio_mpe
     optionalDeps:         yup_audio_processors yup_audio_gui
+    bundledResources:     backend/yup_YdspKernelSupport.h backend/yup_YdspKernelAbi.h stdlib
     macDeps:              asmjit_library sleef_library
     linuxDeps:            asmjit_library sleef_library
     windowsDeps:          asmjit_library sleef_library
@@ -76,6 +77,15 @@
 #endif
 #endif
 
+/** Config: YUP_DSP_JIT_VERIFY_PASSES
+
+    Check typed IR after each optimizer pass and diagnose the first failure
+    with before/after IR. Off by default because each check snapshots a kernel.
+*/
+#ifndef YUP_DSP_JIT_VERIFY_PASSES
+#define YUP_DSP_JIT_VERIFY_PASSES 0
+#endif
+
 #if YUP_IOS && YUP_DSP_JIT_ENABLE_COMPILER
 #error "The YDSP compiler is not supported on iOS targets: generate the patches when building"
 #endif
@@ -95,10 +105,12 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <span>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
@@ -143,8 +155,8 @@
 // Compiler: the control-thread compile API
 #include "compiler/yup_YdspRecursionGuard.h"
 #include "compiler/yup_YdspCompileOptions.h"
-#include "compiler/yup_YdspBundle.h"
 #include "compiler/yup_YdspProject.h"
+#include "compiler/yup_YdspBundle.h"
 #include "compiler/yup_YdspCompiler.h"
 
 #include "language/yup_YdspAstVisitor.h"

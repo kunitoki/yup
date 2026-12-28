@@ -384,6 +384,35 @@ TEST_F (ComboBoxTest, KeyboardOpensTheSamePopupAsAClick)
     PopupMenu::dismissAllPopups();
 }
 
+TEST_F (ComboBoxTest, DismissingPopupRefreshesOutlineWithoutKeyboardFocus)
+{
+    struct PopupStyle : ComponentStyle
+    {
+        void paint (Graphics&, const ApplicationTheme&, const Component&) override {}
+
+        std::optional<Path> getOutline (const Component& component) override
+        {
+            Path outline;
+            if (static_cast<const ComboBox&> (component).isPopupShown())
+                outline.addRectangle (component.getLocalBounds());
+            return outline;
+        }
+    };
+
+    Component parent;
+    parent.setBounds (0, 0, 300, 300);
+    parent.addAndMakeVisible (*comboBox);
+    comboBox->setWantsKeyboardFocus (false);
+    comboBox->setStyle (new PopupStyle());
+    comboBox->setHitShape (Component::HitShape::drawing);
+    comboBox->addItem (kTestText1, kTestId1);
+
+    comboBox->mouseDown (MouseEvent (MouseEvent::leftButton, KeyModifiers(), Point<float> (10.0f, 10.0f), comboBox.get()));
+    EXPECT_TRUE (comboBox->hitTest (10.0f, 10.0f));
+    PopupMenu::dismissAllPopups();
+    EXPECT_FALSE (comboBox->hitTest (10.0f, 10.0f));
+}
+
 TEST_F (ComboBoxTest, PopupDismissalClickDoesNotReopenPopup)
 {
     comboBox->addItem (kTestText1, kTestId1);

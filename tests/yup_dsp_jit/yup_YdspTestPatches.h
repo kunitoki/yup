@@ -21,6 +21,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <unordered_map>
 #include <vector>
 
@@ -38,6 +39,39 @@
 
 namespace yup::test::patches
 {
+
+struct CallbackStats
+{
+    double median;
+    double interquartileRange;
+    double p99;
+    double p999;
+    double maximum;
+    size_t misses;
+};
+
+inline CallbackStats callbackStats (std::vector<double>& times, double deadline)
+{
+    jassert (times.size() >= 1000);
+    std::sort (times.begin(), times.end());
+    const auto percentile = [&] (size_t perThousand)
+    {
+        return times[(times.size() * perThousand - 1) / 1000];
+    };
+
+    const auto firstMiss = std::upper_bound (times.begin(), times.end(), deadline);
+    return { percentile (500), percentile (750) - percentile (250), percentile (990), percentile (999), times.back(),
+             static_cast<size_t> (times.end() - firstMiss) };
+}
+
+inline File exampleSynthsFolder()
+{
+#if YUP_EMSCRIPTEN
+    return File ("/data/synths");
+#else
+    return File (__FILE__).getParentDirectory().getParentDirectory().getParentDirectory().getChildFile ("examples/graphics/data/synths");
+#endif
+}
 
 /** Compiles `source` with a fresh compiler, failing the current test via
     EXPECT_TRUE if it does not compile. Shared by the graph, wasm and

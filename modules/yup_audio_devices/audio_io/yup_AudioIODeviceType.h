@@ -40,6 +40,18 @@
 namespace yup
 {
 
+/** Available modes for the WASAPI audio device.
+
+    Pass one of these to the AudioIODeviceType::createAudioIODeviceType_WASAPI()
+    method to create a WASAPI AudioIODeviceType object in this mode.
+*/
+enum class WASAPIDeviceMode
+{
+    shared,
+    exclusive,
+    sharedLowLatency
+};
+
 //==============================================================================
 /**
     Represents a type of audio driver, such as DirectSound, ASIO, CoreAudio, etc.

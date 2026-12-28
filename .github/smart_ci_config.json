@@ -53,8 +53,6 @@
         "/native/[^/]*_ios[^/]*\\."
       ],
       "examples": {
-        "console": "example_console",
-        "app": "example_app",
         "graphics": "example_graphics",
         "audiograph": "example_audiograph",
         "plugin": "example_plugin_clap_plugin example_plugin_vst3_plugin example_plugin_standalone_plugin",
@@ -75,8 +73,6 @@
         "/native/[^/]*_(android|emscripten|linux|mac|vulkan|wasm|windows)\\."
       ],
       "examples": {
-        "console": "example_console",
-        "app": "example_app",
         "graphics": "example_graphics"
       }
     },
@@ -93,8 +89,6 @@
         "/native/[^/]*_ios[^/]*\\."
       ],
       "examples": {
-        "console": "example_console",
-        "app": "example_app",
         "graphics": "example_graphics",
         "plugin": "example_plugin_clap_plugin example_plugin_standalone_plugin",
         "ydsp": "example_ydsp_standalone_plugin"
@@ -113,8 +107,6 @@
         "/native/[^/]*_ios[^/]*\\."
       ],
       "examples": {
-        "console": "example_console",
-        "app": "example_app",
         "graphics": "example_graphics",
         "plugin": "example_plugin_clap_plugin example_plugin_standalone_plugin",
         "ydsp": "example_ydsp_vst3_plugin example_ydsp_standalone_plugin"
@@ -134,8 +126,6 @@
         "/native/[^/]*_ios[^/]*\\."
       ],
       "examples": {
-        "console": "example_console",
-        "app": "example_app",
         "graphics": "example_graphics",
         "plugin": "example_plugin_standalone_plugin",
         "ydsp": "example_ydsp_standalone_plugin"
@@ -154,9 +144,27 @@
         "/native/[^/]*_ios[^/]*\\."
       ],
       "examples": {
-        "app": "app",
         "graphics": "graphics"
       }
+    },
+    "yui_tooling": {
+      "paths": [
+        "^\\.github/workflows/yui_tooling\\.yml$",
+        "^cmake/tools/yui_tool/",
+        "^modules/yup_(audio_gui|data_model|gui|gui_code|gui_dialogs|gui_markup|gui_theme|gui_widgets|renderer)/"
+      ],
+      "tests": false,
+      "skip": ["^(cmake/tools/ydsp_compiler|tests)/"]
+    },
+    "ydsp_tooling": {
+      "owns": ["^cmake/tools/ydsp_compiler/tests/"],
+      "paths": [
+        "^\\.github/workflows/ydsp_tooling\\.yml$",
+        "^cmake/tools/ydsp_compiler/",
+        "^modules/yup_dsp_jit/(?!tools/vscode-ydsp/)"
+      ],
+      "tests": false,
+      "skip": ["^tests/"]
     }
   }
 }

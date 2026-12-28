@@ -36,7 +36,7 @@ void YdspSemanticAnalyzer::computeLatencyAndCompensate (YdspAnalyzedGraph& graph
         int latest = 0;
 
         for (const auto& edge : graph.edges)
-            if (edge.dstNode == index && edge.srcNode >= 0)
+            if (edge.dstNode == index && edge.srcNode >= 0 && ! graph.readsHistory (edge))
                 latest = std::max (latest, artifactOut[static_cast<size_t> (edge.srcNode)]);
 
         artifactIn[static_cast<size_t> (index)] = latest;
@@ -51,39 +51,14 @@ void YdspSemanticAnalyzer::computeLatencyAndCompensate (YdspAnalyzedGraph& graph
 
     graph.latencySamples = graphLatency;
 
-    const auto streamEndpoint = [&graph] (int node, int stream, bool isOutput) -> const YdspEndpointDecl*
-    {
-        if (node < 0)
-        {
-            const auto& list = isOutput ? graph.inputStreams : graph.outputStreams;
-
-            if (stream >= 0 && static_cast<size_t> (stream) < list.size())
-                return list[static_cast<size_t> (stream)];
-
-            return nullptr;
-        }
-
-        int count = 0;
-
-        for (const auto& endpoint : graph.nodes[static_cast<size_t> (node)].endpoints())
-        {
-            const bool matches = isOutput ? (endpoint.kind == YdspEndpointKind::outputStream)
-                                          : (endpoint.kind == YdspEndpointKind::inputStream);
-
-            if (matches)
-            {
-                if (count == stream)
-                    return &endpoint;
-
-                ++count;
-            }
-        }
-
-        return nullptr;
-    };
-
     for (auto& edge : graph.edges)
     {
+        if (graph.readsHistory (edge))
+        {
+            edge.compensationSamples = 0;
+            continue;
+        }
+
         const auto upstream = edge.srcNode >= 0 ? artifactOut[static_cast<size_t> (edge.srcNode)] : 0;
         const auto needed = edge.dstNode >= 0 ? artifactIn[static_cast<size_t> (edge.dstNode)] : graphLatency;
 
@@ -94,7 +69,10 @@ void YdspSemanticAnalyzer::computeLatencyAndCompensate (YdspAnalyzedGraph& graph
         if (edge.compensationSamples <= 0)
             continue;
 
-        const auto* source = streamEndpoint (edge.srcNode, edge.srcStream, true);
+        if (edge.delaySamples > std::numeric_limits<int>::max() - edge.compensationSamples)
+            return error (location, "Combined stream delay exceeds the supported range");
+
+        const auto* source = graphStreamEndpoint (graph, edge.srcNode, edge.srcStream, true);
 
         if (source != nullptr && source->type != YdspPrimitiveType::float32Type)
         {

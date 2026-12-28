@@ -34,10 +34,30 @@ enum class MemAccess
     write
 };
 
+struct FusionIndex
+{
+    int64 stride = 0;
+    int64 offset = 0;
+
+    bool isDisjointFrom (FusionIndex other, int count) const noexcept
+    {
+        if (stride == 0 || other.stride == 0 || count <= 0)
+            return false;
+
+        // A shared element requires overlapping ranges and an offset difference
+        // divisible by both strides' greatest common divisor.
+        return offset + stride * (count - 1) < other.offset
+            || other.offset + other.stride * (count - 1) < offset
+            || (offset - other.offset) % std::gcd (stride, other.stride) != 0;
+    }
+};
+
 struct MemKey
 {
     int kind = 0; // MemKind family discriminator
     int base = 0; // slot/region/endpoint index within that family
+    FusionIndex index {};
+    int subscript = -1;
 };
 
 enum MemKind
@@ -161,6 +181,17 @@ bool isMemoryOp (const YdspIrInst& inst, MemAccess& access, MemKey& key)
 void YdspOptimizer::loopFusion (YdspIrFunction& fn)
 {
     auto& blocks = fn.blocks;
+    if (fn.loops.size() < 2)
+        return;
+
+    bool fusedProducer = false;
+    const YdspValueUseCounts counts (fn);
+    std::unordered_map<int, int64> literals;
+    for (const auto& block : blocks)
+        for (const auto& inst : block.insts)
+            if (inst.op == YdspIrOp::constI && counts.definedOnce (inst.result)
+                && fn.valueTypes[inst.result] == YdspValueType::int32Type)
+                literals.emplace (inst.result, static_cast<int32> (inst.ivalue));
 
     for (size_t loopIndex = 0; loopIndex + 1 < fn.loops.size();)
     {
@@ -188,7 +219,7 @@ void YdspOptimizer::loopFusion (YdspIrFunction& fn)
         const auto b2 = h2 + 1;
         const auto e2 = h2 + 2;
 
-        if (h2 != e1 + 1 || b1 >= static_cast<int> (blocks.size()) || e2 >= static_cast<int> (blocks.size()))
+        if (h1 < 1 || h2 != e1 + 1 || b1 >= static_cast<int> (blocks.size()) || e2 >= static_cast<int> (blocks.size()))
         {
             ++loopIndex;
             continue;
@@ -277,44 +308,28 @@ void YdspOptimizer::loopFusion (YdspIrFunction& fn)
         hoisted.reserve (exit1.insts.size());
         bool exitOk = true;
 
-        const auto definesLiteralZero = [&fn] (int value)
+        // The merged body runs over the range of the first loop, so both have to start at zero.
+        const auto startsAtZero = [&literals] (const YdspIrBlock& preheader, int induction)
         {
-            if (value < 0)
-                return false;
+            for (auto inst = preheader.insts.rbegin(); inst != preheader.insts.rend(); ++inst)
+                if (inst->result == induction)
+                    return inst->op == YdspIrOp::movI ? literals.contains (inst->a) && literals.at (inst->a) == 0
+                                                      : (inst->op == YdspIrOp::constI && inst->ivalue == 0);
 
-            bool sawDefinition = false;
-            bool isZero = false;
-
-            for (const auto& block : fn.blocks)
-            {
-                for (const auto& inst : block.insts)
-                {
-                    if (inst.result != value)
-                        continue;
-
-                    if (sawDefinition)
-                        return false; // redefined: not a single literal
-
-                    sawDefinition = true;
-                    isZero = inst.op == YdspIrOp::constI && inst.ivalue == 0;
-                }
-            }
-
-            return sawDefinition && isZero;
+            return false;
         };
+
+        if (! startsAtZero (blocks[static_cast<size_t> (h1 - 1)], first.induction)
+            || ! startsAtZero (exit1, second.induction))
+        {
+            ++loopIndex;
+            continue;
+        }
 
         for (const auto& inst : exit1.insts)
         {
-            if (inst.op == YdspIrOp::movI && inst.result == second.induction)
-            {
-                if (! definesLiteralZero (inst.a))
-                {
-                    exitOk = false;
-                    break;
-                }
-
+            if (inst.result == second.induction)
                 continue;
-            }
 
             if (! isPureValueOp (inst.op))
             {
@@ -331,9 +346,20 @@ void YdspOptimizer::loopFusion (YdspIrFunction& fn)
             continue;
         }
 
-        // Memory independence: nothing written by one body may be read or
-        // written by the other, otherwise interleaving the iterations changes
-        // which values the second loop observes.
+        // Only a unit step with no other writes to the counter describes the
+        // same iteration in both bodies.
+        const auto unitStep = [&] (const YdspIrBlock& body, int update, int induction)
+        {
+            const auto& add = body.insts[update];
+            return add.a == induction && literals.contains (add.b) && literals.at (add.b) == 1
+                && counts.definitions[induction] == 2 && counts.definedOnce (add.result);
+        };
+        if (! unitStep (body1, firstUpdate, first.induction) || ! unitStep (body2, secondUpdate, second.induction))
+        {
+            ++loopIndex;
+            continue;
+        }
+
         struct MemoryFootprint
         {
             std::vector<MemKey> reads;
@@ -341,12 +367,40 @@ void YdspOptimizer::loopFusion (YdspIrFunction& fn)
             bool emitsEvents = false;
         };
 
-        const auto memoryKeys = [&] (const YdspIrBlock& block)
+        const auto memoryKeys = [&] (const YdspIrBlock& block, int induction)
         {
             MemoryFootprint footprint;
+            std::unordered_map<int, FusionIndex> indices;
+            indices.emplace (induction, FusionIndex { 1, 0 });
 
             for (const auto& inst : block.insts)
             {
+                // Normalize positive stride * i + offset. Bound each intermediate
+                // separately so saturation or wrapping can never alias two iterations.
+                if (first.bound.kind == YdspLoopBoundKind::constant && first.bound.constant > 0
+                    && (inst.op == YdspIrOp::addI || inst.op == YdspIrOp::mulI)
+                    && counts.definedOnce (inst.result) && fn.valueTypes[inst.result] == YdspValueType::int32Type)
+                {
+                    const bool swap = literals.contains (inst.a);
+                    const auto index = indices.find (swap ? inst.b : inst.a);
+                    const auto literal = literals.find (swap ? inst.a : inst.b);
+                    if (index != indices.end() && literal != literals.end() && literal->second >= 0)
+                    {
+                        auto form = index->second;
+                        if (inst.op == YdspIrOp::addI)
+                            form.offset += literal->second;
+                        else
+                        {
+                            form.stride *= literal->second;
+                            form.offset *= literal->second;
+                        }
+                        constexpr auto limit = std::numeric_limits<int32>::max();
+                        if (form.stride > 0 && form.stride <= limit && form.offset <= limit
+                            && form.stride * (first.bound.constant - 1) + form.offset <= limit)
+                            indices.emplace (inst.result, form);
+                    }
+                }
+
                 MemAccess access = MemAccess::none;
                 MemKey key;
 
@@ -359,6 +413,13 @@ void YdspOptimizer::loopFusion (YdspIrFunction& fn)
                     continue;
                 }
 
+                if (key.kind == kStateArrayF || key.kind == kStateArrayI)
+                {
+                    key.subscript = inst.a;
+                    if (const auto index = indices.find (inst.a); index != indices.end())
+                        key.index = index->second;
+                }
+
                 if (access == MemAccess::read)
                     footprint.reads.push_back (key);
                 else if (access == MemAccess::write)
@@ -368,8 +429,8 @@ void YdspOptimizer::loopFusion (YdspIrFunction& fn)
             return footprint;
         };
 
-        const auto firstKeys = memoryKeys (body1);
-        const auto secondKeys = memoryKeys (body2);
+        const auto firstKeys = memoryKeys (body1, first.induction);
+        const auto secondKeys = memoryKeys (body2, second.induction);
 
         if (firstKeys.emitsEvents || secondKeys.emitsEvents)
         {
@@ -377,29 +438,68 @@ void YdspOptimizer::loopFusion (YdspIrFunction& fn)
             continue;
         }
 
-        // Conflict when a write of one body meets a read OR a write of the
-        // other (cross-write included: the second loop would observe the
-        // first's intermediate values instead of its final ones).
-        const auto conflicts = [] (const auto& writes, const auto& otherReads, const auto& otherWrites)
+        // Only state arrays have proven affine indices, never aliased host streams.
+        std::unordered_map<int, int> forwardedIndices;
+        bool sharesArray = false;
+        const auto conflicts = [&] (const auto& writes, const auto& otherReads, const auto& otherWrites, bool producer)
         {
-            const auto touches = [] (const MemKey& w, const std::vector<MemKey>& others)
+            const auto touches = [&] (const MemKey& w, const std::vector<MemKey>& others, bool allowForward)
             {
                 for (const auto& o : others)
-                    if (w.kind == o.kind && w.base == o.base)
+                {
+                    if (w.kind != o.kind || w.base != o.base)
+                        continue;
+                    sharesArray = true;
+                    if (first.bound.kind == YdspLoopBoundKind::constant && w.index.isDisjointFrom (o.index, first.bound.constant))
+                        continue;
+
+                    // A positive-stride producer that starts ahead and advances at
+                    // least as fast cannot write the consumer's element later.
+                    if (! allowForward || o.index.stride == 0 || w.index.stride < o.index.stride || w.index.offset < o.index.offset)
                         return true;
 
+                    if (w.index.stride == o.index.stride && w.index.offset == o.index.offset)
+                        forwardedIndices.emplace (o.subscript, w.subscript);
+                }
                 return false;
             };
 
             for (const auto& w : writes)
-                if (touches (w, otherReads) || touches (w, otherWrites))
+                if (touches (w, otherReads, producer) || touches (w, otherWrites, false))
                     return true;
 
             return false;
         };
 
-        if (conflicts (firstKeys.writes, secondKeys.reads, secondKeys.writes)
-            || conflicts (secondKeys.writes, firstKeys.reads, firstKeys.writes))
+        if (conflicts (firstKeys.writes, secondKeys.reads, secondKeys.writes, true)
+            || conflicts (secondKeys.writes, firstKeys.reads, firstKeys.writes, false))
+        {
+            ++loopIndex;
+            continue;
+        }
+
+        // Registers carry values across too. The second body may only read what
+        // exit1 prepares for it: the first body would hand over intermediate
+        // values, and the second header goes away.
+        const auto readsFrom = [] (const std::vector<YdspIrInst>& readers, const std::vector<YdspIrInst>& writers)
+        {
+            std::unordered_set<int> written;
+
+            for (const auto& inst : writers)
+                if (inst.result >= 0)
+                    written.insert (inst.result);
+
+            return std::any_of (readers.begin(), readers.end(), [&written] (const YdspIrInst& inst)
+            {
+                return (isValueIdOperand (inst.op, 0) && written.count (inst.a) != 0)
+                    || (isValueIdOperand (inst.op, 1) && written.count (inst.b) != 0)
+                    || (isValueIdOperand (inst.op, 2) && written.count (inst.c) != 0);
+            });
+        };
+
+        if (readsFrom (body2.insts, body1.insts) || readsFrom (body2.insts, header2.insts)
+            || readsFrom (hoisted, body1.insts) || readsFrom (hoisted, body2.insts)
+            || readsFrom (body1.insts, body2.insts) || readsFrom (body1.insts, hoisted))
         {
             ++loopIndex;
             continue;
@@ -423,13 +523,23 @@ void YdspOptimizer::loopFusion (YdspIrFunction& fn)
             return false;
         };
 
-        if (referencedElsewhere (second.induction))
+        // What was computed between the loops would be missing after a merged loop that never ran.
+        const bool mayNotRun = first.bound.kind == YdspLoopBoundKind::blockSizeMinusConst
+                            || (first.bound.kind == YdspLoopBoundKind::constant && first.bound.constant < 1);
+
+        if (referencedElsewhere (second.induction)
+            || (sharesArray && hasMixedVectorization (fn, first, second))
+            || (mayNotRun && std::any_of (hoisted.begin(), hoisted.end(), [&] (const YdspIrInst& inst)
+        {
+            return referencedElsewhere (inst.result);
+        })))
         {
             ++loopIndex;
             continue;
         }
 
         // ---- fuse ----
+        fusedProducer |= ! forwardedIndices.empty();
         // 1. Merge the second body into the first, before the first body's own
         //    induction update, rebinding the second induction to the first.
         std::vector<YdspIrInst> merged;
@@ -442,7 +552,11 @@ void YdspOptimizer::loopFusion (YdspIrFunction& fn)
         {
             auto inst = body2.insts[i];
 
-            if (inst.a == second.induction)
+            if (inst.op == YdspIrOp::loadStateArrayF || inst.op == YdspIrOp::loadStateArrayI)
+                if (const auto index = forwardedIndices.find (inst.a); index != forwardedIndices.end())
+                    inst.a = index->second;
+
+            if (inst.a == second.induction && isValueIdOperand (inst.op, 0))
                 inst.a = first.induction;
 
             if (inst.b == second.induction)
@@ -512,6 +626,16 @@ void YdspOptimizer::loopFusion (YdspIrFunction& fn)
         fn.loops[loopIndex].exitBlock = newExit;
 
         // Keep `loopIndex` so a chain of three fusable loops merges in one pass.
+    }
+
+    if (fusedProducer)
+    {
+        if (storeToLoadForwarding (fn))
+        {
+            copyPropagation (fn);
+            eliminateDeadPrivateArrayStores (fn);
+        }
+        deadCodeElimination (fn);
     }
 }
 
