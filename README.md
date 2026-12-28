@@ -9,12 +9,12 @@ YUP is a modular C++20 framework for building interactive applications on **Wind
 
 <p align="center">
   <a href="#platform-support">
-    <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows11/windows11-original.svg" width="48" height="48" alt="Windows">&emsp;
-    <img src="https://cdn.simpleicons.org/apple/858585" width="48" height="48" alt="macOS">&emsp;
-    <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/linux/linux-original.svg" width="48" height="48" alt="Linux">&emsp;
-    <img src="https://cdn.simpleicons.org/ios/858585" width="48" height="48" alt="iOS">&emsp;
-    <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/android/android-original.svg" width="48" height="48" alt="Android">&emsp;
-    <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/wasm/wasm-original.svg" width="48" height="48" alt="WebAssembly">
+    <img src="./docs/_static/images/icons/windows.svg" width="48" height="48" alt="Windows">&emsp;
+    <img src="./docs/_static/images/icons/macos.svg" width="48" height="48" alt="macOS">&emsp;
+    <img src="./docs/_static/images/icons/linux.svg" width="48" height="48" alt="Linux">&emsp;
+    <img src="./docs/_static/images/icons/ios.svg" width="48" height="48" alt="iOS">&emsp;
+    <img src="./docs/_static/images/icons/android.svg" width="48" height="48" alt="Android">&emsp;
+    <img src="./docs/_static/images/icons/wasm.svg" width="48" height="48" alt="WebAssembly">
   </a>
 </p>
 
@@ -175,6 +175,55 @@ Click the pencil to open the editor, change `mix = 0.35` to `mix = 1.0` and pres
 
 </details>
 
+<details>
+<summary><strong>YDSP benchmarks:</strong> render speed, startup, RAM and bundle size vs Faust, Cmajor and onda</summary>
+
+**What ships with the app?** The JIT lets users edit a patch at runtime. For a fixed patch, YDSP [generates C11](./docs/audio/ydsp/generated-c.md) that links into a C++ host without the compiler. On the eight-stage `biquad8` filter, the host was 2.62 MiB with the JIT, 346 KiB with the AOT graph runtime and 33.2 KiB calling the generated kernel directly.
+
+These are local Apple M2 Max measurements using [audio-dsl-bench](https://github.com/sletz/audio-dsl-bench) ports. All runs used float32, 48 kHz, 256-frame blocks and fixed controls. Lower is better.
+
+**Just-in-time compilation (JIT)**
+
+| Engine | 38 programs (ns/sample) | `biquad8` (ns/sample) | First block | Recompile (median / p95, ms) | Peak RSS | Shipped size |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| <img src="./docs/_static/images/icons/yup.svg" width="16" alt=""> **YDSP JIT (AsmJit)** | **4.88** | **3.81** | **1.64 ms** | **1.19 / 1.35** | **11.9 MiB** | **2.62 MiB** |
+| <img src="./docs/_static/images/icons/faust.svg" width="16" alt=""> Faust LLVM JIT (`-scal`) | 14.16 | 7.10 | 18.74 ms | 15.69 / 16.36 | 44.6 MiB | 101.86 MiB |
+| <img src="./docs/_static/images/icons/cmajor.svg" width="16" alt=""> Cmajor LLVM JIT | 15.72 | 12.20 | 37.44 ms | 29.38 / 33.80 | 41.8 MiB | 51.36 MiB |
+| <img src="./docs/_static/images/icons/onda.svg" width="16" alt=""> onda JIT (`libonda`) | 10.78 | 9.11 | 35.00 ms | 31.30 / 32.63 | 40.8 MiB | 67.67 MiB |
+
+**Recompile** measures 50 distinct edits to the `biquad8` cutoff formula after five warm-up edits in one process per engine. The timer starts when the host reads the edited source and stops when the replacement is ready to render. The previous instance stays alive. File writes, rendering, state transfer and switching patches are excluded.
+
+**Ahead-of-time compilation (AOT)**
+
+| Engine | 38 programs (ns/sample) | `biquad8` (ns/sample) | First block | Peak RSS | Shipped size |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| <img src="./docs/_static/images/icons/yup.svg" width="16" alt=""> **YDSP AOT (C11, graph)** | **4.69** | **3.79** | **42 µs** | **8.4 MiB** | **346 KiB** |
+| <img src="./docs/_static/images/icons/yup.svg" width="16" alt=""> **YDSP AOT (C11, direct kernel)** | **4.47** | **3.64** | **1.1 µs** | **1.4 MiB** | **33.2 KiB** |
+| <img src="./docs/_static/images/icons/faust.svg" width="16" alt=""> Faust AOT (C++, `-scal`) | 10.05 | 7.56 | 2.6 µs | 1.4 MiB | 33.6 KiB |
+| <img src="./docs/_static/images/icons/cmajor.svg" width="16" alt=""> Cmajor AOT (C++) | 18.86 | 35.13 | 11 µs | 1.4 MiB | 35.3 KiB |
+| <img src="./docs/_static/images/icons/onda.svg" width="16" alt=""> onda AOT (native object) | 10.74 | 6.45 | 1.9 µs | 1.4 MiB | 33.3 KiB |
+
+**38 programs** is the geometric mean of per-program median render times with fast math. Results come from the same 21 shuffled rounds on December 29, 2026 (YUP `3a7fb2ef1`, Faust 2.98.3, Cmajor 1.0.3209, onda 0.9.4, Apple Clang 21, Apple Clang 21, fast math on). Faust's tuned `ocpp` backend reached 6.18 ns/sample; choosing the fastest Faust build separately for each program gave 6.00 ns/sample. The direct and graph C11 outputs matched bit for bit over four seconds per program.
+
+**Single-filter measurements** used `biquad8` on December 29, 2026 (YUP `3a7fb2ef1`, Faust 2.98.3, Cmajor 1.0.3209, onda 0.9.4, Apple Clang 21, fast math off). Except for warm recompiles, render time, first block and peak resident memory are medians of nine fresh processes with warm file caches. First block measures initialization through the first 256 frames, including JIT compilation but excluding process launch. Render timing covers 16,384 blocks after warm-up.
+
+**Direct kernel** uses a custom host that supplies state, parameters and buffers through `YdspKernelContext` instead of running `YdspAudioGraph`. For `biquad8` that means two parameters and 64 bytes of state. The host calls one processing kernel for 36 programs and connects three in sequence or parallel for `autopan` and `bubble`. It does not provide automation or voice management.
+
+Shipped size counts the stripped, dead-code-eliminated arm64 host, non-system dependencies and JIT patch source. JIT dependencies include Cmajor's performer library, onda's `libonda.dylib`, and Faust's linked LLVM compiler, zstd, ncurses and standard `.lib` files.
+
+**Offline compiler cost** for the same filter, paid on the build machine rather than by the user:
+
+| Generator | Output | Generation time | Peak RSS | Tool + dependencies |
+| --- | --- | ---: | ---: | ---: |
+| <img src="./docs/_static/images/icons/yup.svg" width="16" alt=""> **YDSP** | C11 + header | **16.0 ms** | **12.9 MiB** | **3.17 MiB** |
+| <img src="./docs/_static/images/icons/faust.svg" width="16" alt=""> Faust | C++ | 13.2 ms | 9.8 MiB | 12.03 MiB |
+| <img src="./docs/_static/images/icons/cmajor.svg" width="16" alt=""> Cmajor | C++ | 106.2 ms | 55.5 MiB | 106.02 MiB |
+| <img src="./docs/_static/images/icons/onda.svg" width="16" alt=""> onda | Native object + metadata | 48.2 ms | 48.6 MiB | 123.48 MiB |
+
+Generation includes CLI startup (median of five warm-cache runs). It excludes the downstream C/C++ toolchain, compilation and linking. Unlike the source generators, onda already produces machine code here.
+
+</details>
+
 ## Example gallery
 
 Select a screenshot to open its source. To run the examples locally, see [Build from source](#build-from-source).
@@ -274,12 +323,12 @@ Select a screenshot to open its source. To run the examples locally, see [Build 
 
 | Target | Graphics | Audio | Plugins |
 | --- | --- | --- | --- |
-| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/windows11/windows11-original.svg" width="20" height="20" align="absmiddle" alt="">&nbsp;Windows | Direct3D 11, OpenGL 4.2 | WASAPI, ASIO, DirectSound, JACK | CLAP, VST3, AAX, LV2 |
-| <img src="https://cdn.simpleicons.org/apple/858585" width="20" height="20" align="absmiddle" alt="">&nbsp;macOS | Metal | Core Audio, JACK | CLAP, VST3, AUv2, AUv3, LV2, AAX |
-| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/linux/linux-original.svg" width="20" height="20" align="absmiddle" alt="">&nbsp;Linux | OpenGL 4.2 | ALSA, JACK | CLAP, VST3, LV2 |
-| <img src="https://cdn.simpleicons.org/ios/858585" width="20" height="20" align="absmiddle" alt="">&nbsp;iOS | Metal | Core Audio | - |
-| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/android/android-original.svg" width="20" height="20" align="absmiddle" alt="">&nbsp;Android | Vulkan, OpenGL ES 3.1 | Oboe, OpenSL | - |
-| <img src="https://cdn.jsdelivr.net/gh/devicons/devicon@v2.17.0/icons/wasm/wasm-original.svg" width="20" height="20" align="absmiddle" alt="">&nbsp;WebAssembly | WebGPU, WebGL 2 | [AudioWorklet](./docs/audio/web.md#build-requirements) | - |
+| <img src="./docs/_static/images/icons/windows.svg" width="20" height="20" align="absmiddle" alt="">&nbsp;Windows | Direct3D 11, OpenGL 4.2 | WASAPI, ASIO, DirectSound, JACK | CLAP, VST3, AAX, LV2 |
+| <img src="./docs/_static/images/icons/macos.svg" width="20" height="20" align="absmiddle" alt="">&nbsp;macOS | Metal | Core Audio, JACK | CLAP, VST3, AUv2, AUv3, LV2, AAX |
+| <img src="./docs/_static/images/icons/linux.svg" width="20" height="20" align="absmiddle" alt="">&nbsp;Linux | OpenGL 4.2 | ALSA, JACK | CLAP, VST3, LV2 |
+| <img src="./docs/_static/images/icons/ios.svg" width="20" height="20" align="absmiddle" alt="">&nbsp;iOS | Metal | Core Audio | - |
+| <img src="./docs/_static/images/icons/android.svg" width="20" height="20" align="absmiddle" alt="">&nbsp;Android | Vulkan, OpenGL ES 3.1 | Oboe, OpenSL | - |
+| <img src="./docs/_static/images/icons/wasm.svg" width="20" height="20" align="absmiddle" alt="">&nbsp;WebAssembly | WebGPU, WebGL 2 | [AudioWorklet](./docs/audio/web.md#build-requirements) | - |
 
 **Plugins** lists build targets. See [plugin hosting](./docs/audio/plugin-hosting.md) for formats you can load.
 
