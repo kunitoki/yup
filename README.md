@@ -8,14 +8,12 @@
 YUP is a modular C++20 framework for building interactive applications on **Windows, macOS, Linux, iOS, Android and the web**. Draw GPU-accelerated interfaces, animate 3D scenes, process images or build audio plugins. Use each part independently or combine them in one application.
 
 <p align="center">
-  <a href="#platform-support">
-    <img src="./docs/_static/images/icons/windows.svg" width="48" height="48" alt="Windows">&emsp;
-    <img src="./docs/_static/images/icons/macos.svg" width="48" height="48" alt="macOS">&emsp;
-    <img src="./docs/_static/images/icons/linux.svg" width="48" height="48" alt="Linux">&emsp;
-    <img src="./docs/_static/images/icons/ios.svg" width="48" height="48" alt="iOS">&emsp;
-    <img src="./docs/_static/images/icons/android.svg" width="48" height="48" alt="Android">&emsp;
-    <img src="./docs/_static/images/icons/wasm.svg" width="48" height="48" alt="WebAssembly">
-  </a>
+  <a href="#platform-support"><img src="./docs/_static/images/icons/windows.svg" width="48" height="48" alt="Windows"></a>&nbsp;
+  <a href="#platform-support"><img src="./docs/_static/images/icons/macos.svg" width="48" height="48" alt="macOS"></a>&nbsp;
+  <a href="#platform-support"><img src="./docs/_static/images/icons/linux.svg" width="48" height="48" alt="Linux"></a>&nbsp;
+  <a href="#platform-support"><img src="./docs/_static/images/icons/ios.svg" width="48" height="48" alt="iOS"></a>&nbsp;
+  <a href="#platform-support"><img src="./docs/_static/images/icons/android.svg" width="48" height="48" alt="Android"></a>&nbsp;
+  <a href="#platform-support"><img src="./docs/_static/images/icons/wasm.svg" width="48" height="48" alt="WebAssembly"></a>
 </p>
 
 [**Start a project**](#start-a-project) · [Documentation](https://yup.readthedocs.io/en/latest/) · [Examples](#example-gallery) · [Platform support](#platform-support) · [Build from source](#build-from-source)
@@ -57,9 +55,16 @@ yup run
 
 Use `--template plugin` for an audio plugin or `--template app-plugin` to build both from the same source tree. The [CLI](https://github.com/kunitoki/yup-cli) pins dependencies in `yup.lock`, so teammates and CI can build with CMake and Git alone.
 
+**Need a community module?** Browse the [YUP Marketplace](https://kunitoki.github.io/yup-marketplace/) or search from your project directory. For example, to find and add Bullet physics:
+
+```sh
+yup search physics
+yup add bullet3
+```
+
 **Already using CMake?** Add YUP with `FetchContent` and select the [modules](./docs/modules.md) your target needs. For example, an image converter can use `yup_image_formats` without a window or a GPU renderer.
 
-[Your first window](./docs/build-system/building-standalone.md) · [Building plugins](./docs/build-system/building-plugins.md) · [CMake API](./docs/build-system/cmake-api.md) · [Community modules](https://kunitoki.github.io/yup-marketplace/)
+[Your first window](./docs/build-system/building-standalone.md) · [Building plugins](./docs/build-system/building-plugins.md) · [CMake API](./docs/build-system/cmake-api.md) · [Marketplace registry](https://github.com/kunitoki/yup-marketplace)
 
 ## Audio Plugins
 
@@ -89,9 +94,9 @@ For a visualization like the [spectrogram](./examples/graphics/source/examples/S
 [YUI](./docs/ui/yui/index.md) describes the same component tree you can build in C++. A `.yui` file can define a single reusable widget, a complete window or a [3D scene](./docs/ui/yui/scenes.md).
 
 <p align="center">
-  <a href="https://github.com/kunitoki/ceezy"><img src="./docs/_static/images/yup_ceezy_plugin.jpg" alt="Ceezy in Perform mode, with a 3D control panel, envelope sliders and playable keyboard" width="100%"></a>
+  <a href="https://kunitoki.github.io/ceezy/"><img src="./docs/_static/images/yup_ceezy_plugin.jpg" alt="Ceezy in Perform mode, with a 3D control panel, envelope sliders and playable keyboard" width="100%"></a>
   <br>
-  <a href="https://github.com/kunitoki/ceezy"><strong>Ceezy</strong></a> · A phase distortion synthesizer with a 3D front panel · <a href="https://github.com/kunitoki/ceezy/blob/main/ui/ceezy.yui">View the YUI source</a>
+  <a href="https://github.com/kunitoki/ceezy"><strong>Ceezy</strong></a> · A phase distortion synthesizer with a 3D front panel · <a href="https://kunitoki.github.io/ceezy/">Play in the browser</a> · <a href="https://github.com/kunitoki/ceezy/blob/main/ui/ceezy.yui">View the YUI source</a>
 </p>
 
 The [desktop hot reload](./docs/ui/yui/hot-reload.md) feature lets you edit a running interface without rebuilding the app. If a change fails to parse, the last working layout stays on screen.
