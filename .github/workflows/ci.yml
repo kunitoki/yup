@@ -5,6 +5,26 @@ on:
     branches-ignore:
       - gh-pages
     paths-ignore:
+      - "*.md"
+      - "LICENSE"
+      - "docs/**"
+      - "logos/**"
+      - ".readthedocs.yaml"
+      - ".github/*.md"
+      - ".github/FUNDING.yml"
+      - ".github/dependabot.yml"
+      - ".clang-format"
+      - ".editorconfig"
+      - ".gitignore"
+      - ".vscode/**"
+      # Emscripten builds website/src/demos and embeds partials/snippets/demo.cpp.
+      - "website/src/*.html"
+      - "website/src/*.css"
+      - "website/src/*.js"
+      - "website/src/partials/*.html"
+      - "website/src/partials/releases/**"
+      - "website/src/posters/**"
+      - "website/src/public/**"
       - "modules/yup_dsp_jit/tools/vscode-ydsp/**"
   workflow_dispatch:
     inputs:
