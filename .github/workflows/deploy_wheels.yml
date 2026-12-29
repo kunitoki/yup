@@ -43,6 +43,7 @@ jobs:
           CIBW_ARCHS: ${{ matrix.platform.archs }}
           CIBW_BUILD: cp${{ matrix.python }}-${{ matrix.platform.id }}
           CIBW_DEBUG_TRACEBACK: TRUE
+          CIBW_ENVIRONMENT_PASS_LINUX: GITHUB_SHA
           CIBW_ENVIRONMENT: CIBW_DEBUG_TRACEBACK=TRUE
           CIBW_ENVIRONMENT_MACOS: >-
             CIBW_DEBUG_TRACEBACK=TRUE MACOSX_DEPLOYMENT_TARGET=12.0 YUP_OSX_DEPLOYMENT_TARGET=12.0 YUP_OSX_ARCHITECTURES="arm64"
