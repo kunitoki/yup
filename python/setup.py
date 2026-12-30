@@ -195,26 +195,26 @@ class CustomInstallScripts(install_scripts):
             os.remove(final_pyi_file)
 
 
-def load_description(version):
-    with open("../README.md", mode="r", encoding="utf-8") as f:
-        long_description = f.read()
+def load_description():
+    root = pathlib.Path(root_dir).parent
+    description = (root / "README.md").read_text(encoding="utf-8")
+    ref = os.environ.get("GITHUB_SHA", "main")
+    repo = "https://github.com/kunitoki/yup"
+    raw = f"https://raw.githubusercontent.com/kunitoki/yup/{ref}"
 
-    #long_description = re.sub(
-    #    r"`([^`>]+)\s<((?!https)[^`>]+)>`_",
-    #    fr"`\1 <https://github.com/kunitoki/yup/tree/v{version}/\2>`_",
-    #    long_description)
+    def link(match):
+        prefix, path = match.groups()
+        if path.startswith("#"):
+            return f"{prefix}{repo}/blob/{ref}/README.md{path}"
 
-    #long_description = re.sub(
-    #    r"image:: ((?!https).*)",
-    #    fr"image:: https://raw.githubusercontent.com/kunitoki/yup/v{version}/\1",
-    #    long_description)
+        path = path.removeprefix("./")
+        target = path.split("#", 1)[0]
+        view = "tree" if (root / target).is_dir() else "blob"
+        return f"{prefix}{repo}/{view}/{ref}/{path}"
 
-    #long_description = re.sub(
-    #    r":target: ((?!https).*)",
-    #    fr":target: https://github.com/kunitoki/yup/tree/v{version}/\1",
-    #    long_description)
-
-    return long_description
+    # PyPI needs raw image bytes, but clickable links should open GitHub pages.
+    description = re.sub(r'(!\[[^\]\n]*\]\(|src(?:set)?=")\./', rf'\1{raw}/', description)
+    return re.sub(r'(\]\(|href=")((?:\./|#)[^)"\s]+)', link, description)
 
 
 with open("../modules/yup_core/system/yup_StandardHeader.h", mode="r", encoding="utf-8") as f:
@@ -244,7 +244,7 @@ setuptools.setup(
     author="kunitoki",
     author_email="kunitoki@gmail.com",
     description=f"{project_name}: Python integration for YUP with pybind11.",
-    long_description=load_description(version),
+    long_description=load_description(),
     long_description_content_type="text/markdown",
     url="https://github.com/kunitoki/yup",
     packages=setuptools.find_packages(".", exclude=[

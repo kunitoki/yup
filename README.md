@@ -16,7 +16,7 @@ YUP is a modular C++20 framework for building interactive applications on **Wind
   <a href="#platform-support"><img src="./docs/_static/images/icons/wasm.svg" width="48" height="48" alt="WebAssembly"></a>
 </p>
 
-[**Start a project**](#start-a-project) · [Documentation](https://yup.readthedocs.io/en/latest/) · [Examples](#example-gallery) · [Platform support](#platform-support) · [Build from source](#build-from-source)
+[**Start a project**](#start-a-project) · [Python](#python) · [Documentation](https://yup.readthedocs.io/en/latest/) · [Examples](#example-gallery) · [Platform support](#platform-support) · [Build from source](#build-from-source)
 
 [![CI](https://github.com/kunitoki/yup/actions/workflows/ci.yml/badge.svg)](https://github.com/kunitoki/yup/actions/workflows/ci.yml)
 [![Coverage Report](https://codecov.io/gh/kunitoki/yup/branch/main/graph/badge.svg?token=IO71C3DR1A)](https://codecov.io/gh/kunitoki/yup)
@@ -228,6 +228,23 @@ Shipped size counts the stripped, dead-code-eliminated arm64 host, non-system de
 Generation includes CLI startup (median of five warm-cache runs). It excludes the downstream C/C++ toolchain, compilation and linking. Unlike the source generators, onda already produces machine code here.
 
 </details>
+
+## Python
+
+[yup-audio](https://pypi.org/project/yup-audio/) provides Python bindings for YUP's audio, MIDI, graphics and UI APIs. Install the package with Python 3.11 or newer, then import it as `yup`:
+
+```sh
+uv pip install yup-audio
+```
+
+```python
+import yup
+
+gain = yup.Decibels.decibelsToGain(-6.0)
+print(f"{gain:.3f}")  # 0.501
+```
+
+Explore the [Python demos](./python/demos), including an [audio player](./python/demos/audio_player.py), a [wavetable oscillator](./python/demos/wavetable_oscillator.py) and an [animated component](./python/demos/animated_component.py).
 
 ## Example gallery
 
