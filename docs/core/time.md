@@ -2,7 +2,7 @@
 
 `yup_core` models absolute time, durations, and high-resolution measurement.
 
-## Time
+## Absolute time
 
 `Time` is an absolute point in time, stored as milliseconds since the Unix epoch.
 

@@ -452,7 +452,7 @@ Each entry is a `<source-path>@<relative-dest>` pair, using the same convention 
 (File::bundleDirectory).getChildFile (relative-dest)` must be given to find the file again, and
 it may rename the file relative to its source name.
 
-#### Arguments
+#### Bundled resource arguments
 
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -478,7 +478,7 @@ sources are expanded when configuring, so they must already exist in the source 
 Normally called through `yup_standalone_app`'s `BUNDLE_RESOURCES` argument rather than directly;
 call it directly only when bundling resources with a target `yup_standalone_app` doesn't own.
 
-#### Example
+#### Bundled resource example
 
 ```cmake
 yup_standalone_app(
@@ -525,7 +525,7 @@ extern const uint8_t     <RESOURCE_NAME>_data[];
 extern const std::size_t <RESOURCE_NAME>_size;
 ```
 
-#### Arguments
+#### Embedded binary resource arguments
 
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -543,7 +543,7 @@ Configuring fails when there are more or fewer names than files.
 The library is regenerated only when a resource's bytes change, so incremental
 builds stay fast. The target is placed in the `EmbeddedResources` IDE folder.
 
-#### Example
+#### Embedded binary resource example
 
 ```cmake
 yup_add_embedded_binary_resources(
@@ -673,7 +673,7 @@ For bindings such as `value <=> params.cutoff`, generate a
 `yup_yui_tool init-models ui/main.yui [--format json|yaml]`. Verification
 tracks the selected file as a dependency.
 
-#### Arguments
+#### YUI resource arguments
 
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -688,7 +688,7 @@ tracks the selected file as a dependency.
 | `SHADERS` | list | - | GLSL 450 fragment stages, the files `shader Name { fragment: "P"; }` names. Embedded as `P.ysl`. |
 | `MATERIAL_SHADERS` | list | - | GLSL materials, the files `shader Name { material: "P"; }` names. Embedded as `P.raster.ysl` and `P.full.ysl`. |
 
-#### Example
+#### YUI resource example
 
 ```cmake
 yup_add_yui_resources (MyAppUi
@@ -750,7 +750,7 @@ The library holds the kernels of the patch, generated as C by
 also when `<library_name>` is linked into a static library or into the shared
 core of a plugin.
 
-#### Arguments
+#### YDSP patch arguments
 
 | Argument | Meaning |
 |----------|---------|
@@ -785,7 +785,7 @@ Loops calling a transcendental run four lanes at a time through `sleef_library`
 on the platforms `yup_dsp_jit` links it for, and a sample at a time on
 WebAssembly and iOS.
 
-#### Example
+#### YDSP patch example
 
 ```cmake
 yup_add_ydsp_patch (my_synth_patch PATCH "patch/MySynth.ydsp")
@@ -819,7 +819,7 @@ Compiles a YDSP source or project into a
 `<OUTPUT_NAME>.h`, which declares `<RESOURCE_NAME>_data` and
 `<RESOURCE_NAME>_size`.
 
-#### Arguments
+#### YDSP bundle arguments
 
 | Argument | Meaning |
 |----------|---------|
@@ -834,7 +834,7 @@ The bundle is compiled when building, by the compiler built for the host by the
 first build needing it. Editing the source, or a file it imports, compiles it
 again without CMake running again.
 
-#### Example
+#### YDSP bundle example
 
 ```cmake
 yup_add_ydsp_bundle (MyPatch

@@ -57,7 +57,7 @@ content twice as large, so it stays sharp on high-DPI displays:
 auto retina = comp.snapshotToImage (ctx, true, 2.0f); // 2 * getWidth() by 2 * getHeight()
 ```
 
-### Constraints
+### Image snapshot constraints
 
 - Requires a **real GPU context** (OpenGL, Metal, etc.). Headless contexts
   cannot create `GpuCanvas` and will return an invalid `Image`.
@@ -91,7 +91,7 @@ upload, pixel analysis). Use `snapshotToTexture` when the snapshot is drawn
 back to the screen — it avoids the costly readback.
 ```
 
-### Constraints
+### Texture snapshot constraints
 
 Same constraints as `snapshotToImage` — requires a real GPU context, matches
 the component's dimensions, and blocks until GPU work is submitted (no CPU

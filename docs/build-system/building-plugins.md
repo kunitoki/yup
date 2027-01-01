@@ -420,18 +420,18 @@ compiler is in the plugin. See
 
 ## Plugin Installation
 
-### macOS
+### macOS install paths
 - VST3: `~/Library/Audio/Plug-Ins/VST3/`
 - AU: `~/Library/Audio/Plug-Ins/Components/`
 - AUv3: `~/Library/Audio/Plug-Ins/AppExtensions/`
 - CLAP: `~/Library/Audio/Plug-Ins/CLAP/`
 - AAX: `~/Application Support/Avid/Audio/Plug-Ins/`
 
-### Windows
+### Windows install paths
 - VST3: `C:\Program Files\Common Files\VST3\`
 - CLAP: `C:\Program Files\Common Files\CLAP\`
 
-### Linux
+### Linux install paths
 - VST3: `~/.vst3/`
 - CLAP: `~/.clap/`
 - LV2: `~/.lv2/`

@@ -56,7 +56,7 @@ any number of `processor` definitions it references. Metadata is optional. A
 file that declares only top-level `func`s is a **library**: it has no graph of
 its own and is pulled into other programs with `import` (see [1.3](#13-imports)).
 
-#### Function overloads
+### Function overloads
 
 Top-level, imported and processor-local functions can share a name when
 their parameter types or argument counts differ. For example, a library can
@@ -80,7 +80,7 @@ alternative. If the choice is ambiguous, cast the argument explicitly.
 A local function name hides the entire top-level set of that name. One
 overload can call another, but direct and indirect recursion are errors.
 
-#### Results and hidden state
+### Results and hidden state
 
 A function with a declared result type must return a value on every path, even
 if it is never called, and a bare `return;` is an error. Integers convert to a
@@ -102,7 +102,7 @@ Calls are inlined, up to 65536 instructions in each `process`, `init` or handler
 body. Functions that each call the next one twice double the code at every
 level.
 
-#### Generic floating-point helpers
+### Generic floating-point helpers
 
 Declare one type parameter after the function name to share a helper
 between `float32` and `float64`. Use it for arguments, local variables,
@@ -121,7 +121,7 @@ type. Cast integers or mixed precisions explicitly. The compiler checks
 both concrete overloads even if only one is called. An ordinary function
 with either signature is a duplicate. There is no runtime dispatch.
 
-#### Read-only array views
+### Read-only array views
 
 Use `[]` after a primitive parameter type to read a fixed `state` array
 without copying its elements. The same helper accepts different lengths:
@@ -154,7 +154,7 @@ You can also use `size (slice (b, 1, 2))` directly. The zero-based offset
 and positive length must be compile-time integers. The slice must fit
 entirely within its source, even when that source is itself a slice.
 
-#### Multiple function results
+### Multiple function results
 
 Return a tuple when several outputs share a calculation or a state update.
 Declare each result type and bind all the results with one `let`:
@@ -342,7 +342,7 @@ processor Saturator {
 }
 ```
 
-#### Compile-time processor parameters
+### Compile-time processor parameters
 
 Use a processor constant for a fixed delay, state array size or loop bound.
 Use an `input parameter` for a value the host can change while audio runs.

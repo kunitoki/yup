@@ -158,7 +158,7 @@ The window above paints itself and uses no widget, so `yup_gui` and
 `yup_gui_theme` are all it needs. An interface with buttons and sliders adds
 `yup_gui_widgets` and includes its header:
 
-```cmake
+```text
     MODULES
         yup_gui
         yup_gui_theme
