@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import * as vm from "node:vm";
 import * as vscode from "vscode";
+import { setUnsavedTexts } from "../src/documentFiles";
 import { YuiPreview } from "../src/preview";
 import { keepPreview, previewPage } from "../src/previewPage";
 import { events, Uri, window } from "./vscode";
@@ -102,6 +103,48 @@ test ("a save shows the snapshot that was outlined despite a watcher event, and 
     finishEmpty ({ targets: [], parseFailed: false });
     await clear;
     assert.deepEqual (messages.slice (2).map (message => message.type), ["state", "note"]);
+});
+
+test ("closing the YUI source invalidates model saves from its preview", async t => {
+    const document = window.activeTextEditor.document;
+    const models = path.resolve ("preview.models.json");
+    setUnsavedTexts (file => file === models ? '{"type":"models"}' : undefined);
+    const writes: unknown[] = [];
+    const errors: string[] = [];
+    events.on ("write", uri => writes.push (uri));
+    events.on ("errorMessage", message => errors.push (message));
+    const preview = new YuiPreview ({
+        log: () => {},
+        modelsPath: () => models,
+        previewOutline: async () => ({ targets: [{ id: "root" }] })
+    }, "tool.js", vscode.Uri.file ("icon.png"));
+    t.after (() => {
+        preview.dispose ();
+        events.removeAllListeners ();
+        setUnsavedTexts (() => undefined);
+    });
+
+    await preview.open ();
+    const shown = once (events, "shown", { signal: AbortSignal.timeout (5000) });
+    events.on ("post", message => {
+        if (message.type === "show")
+            events.emit ("shown", message);
+    });
+    events.emit ("receive", { type: "ready" });
+    const [{ sequence }] = await shown;
+    events.emit ("close", document);
+    events.emit ("receive", { type: "saveModels", sequence, text: '{"type":"models"}' });
+    await setImmediate ();
+    assert.equal (writes.length, 0);
+    assert.match (errors[0], /Cannot save models/);
+
+    const reopened = once (events, "shown", { signal: AbortSignal.timeout (5000) });
+    await preview.open ();
+    const [current] = await reopened;
+    events.emit ("receive", { type: "saveModels", sequence: current.sequence, text: '{"type":"models"}' });
+    await setImmediate ();
+    assert.equal (writes.length, 1);
+    assert.equal (errors.length, 1);
 });
 
 test ("the script written in the page is one a page can compile", () => {

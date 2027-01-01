@@ -56,6 +56,8 @@ function listen (name: string) {
 }
 
 export const workspace = {
+    textDocuments: [],
+    fs: { writeFile: async (uri: unknown, data: Uint8Array) => { events.emit ("write", uri, data); } },
     getConfiguration: () => ({ get: () => undefined }),
     onDidSaveTextDocument: listen ("save"),
     onDidChangeTextDocument: listen ("change"),
@@ -64,6 +66,7 @@ export const workspace = {
 };
 
 export const window = {
+    showErrorMessage: (message: string) => events.emit ("errorMessage", message),
     activeTextEditor: { document: { languageId: "yui", uri: Uri.file ("preview.yui"), getText: () => "" } },
     activeColorTheme: { kind: ColorThemeKind.Light },
     visibleTextEditors: [],

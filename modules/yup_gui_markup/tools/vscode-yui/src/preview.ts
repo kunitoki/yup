@@ -135,8 +135,12 @@ export class YuiPreview {
             }),
             vscode.workspace.onDidCloseTextDocument (document => {
                 // A document that was closed is not shown again: no editor holds its text anymore
-                if (this.document !== undefined && document.uri.toString () === this.document.uri.toString ())
+                if (this.document !== undefined && document.uri.toString () === this.document.uri.toString ()) {
                     this.document = undefined;
+                    this.modelsFile = undefined;
+                    this.cancelTyping ();
+                    ++this.sequence;
+                }
             }),
             vscode.window.onDidChangeTextEditorSelection (event => {
                 if (this.panel !== undefined && this.ready)
