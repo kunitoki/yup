@@ -58,9 +58,14 @@ AudioDeviceManagerPanel::AudioDeviceManagerPanel (AudioDeviceManager& m, bool sh
     };
     addChildComponent (closeButton);
 
+    deviceErrorLabel.setComponentID ("AudioDeviceSetupError");
+    deviceErrorLabel.setWantsMouseEvents (false, false);
+    addChildComponent (deviceErrorLabel);
+
     deviceTypeSelector.onTypeChanged = [this] (const String& typeName)
     {
         manager.setCurrentAudioDeviceType (typeName, true);
+        setDeviceError (manager.getCurrentAudioDevice() == nullptr ? "No audio device is open." : "");
         populateFromManager();
     };
 
@@ -187,9 +192,16 @@ void AudioDeviceManagerPanel::repopulateDeviceDependent()
     listsChanged();
 }
 
+void AudioDeviceManagerPanel::setDeviceError (const String& message)
+{
+    const auto text = message.trim().upToFirstOccurrenceOf ("\n", false, false).trimEnd();
+    deviceErrorLabel.setText (text, dontSendNotification);
+    deviceErrorLabel.setVisible (text.isNotEmpty());
+}
+
 void AudioDeviceManagerPanel::applyToManager()
 {
-    manager.setAudioDeviceSetup (stagedSetup, true);
+    setDeviceError (manager.setAudioDeviceSetup (stagedSetup, true));
 
     if (midiSection)
     {
@@ -253,10 +265,16 @@ void AudioDeviceManagerPanel::resized()
     auto bounds = card.reduced (margin);
 
     closeButton.setVisible (onClose != nullptr);
-    if (closeButton.isVisible())
+    if (closeButton.isVisible() || deviceErrorLabel.isVisible())
     {
-        closeButton.setBounds (bounds.removeFromBottom (itemHeight).removeFromRight (90.0f));
-        bounds.removeFromBottom (itemGap);
+        auto footer = bounds.removeFromBottom (itemHeight);
+        if (closeButton.isVisible())
+        {
+            closeButton.setBounds (footer.removeFromRight (90.0f));
+            footer.removeFromRight (itemGap);
+        }
+
+        deviceErrorLabel.setBounds (footer);
     }
 
     // Sections keep their height when the card is too short and overflow it, rather
@@ -329,9 +347,9 @@ float AudioDeviceManagerPanel::getFixedHeight() const noexcept
 {
     const auto audioRows = 7.0f * itemHeight + 6.0f * itemGap;
     const auto midiRows = midiSection ? 2.0f * (itemHeight + itemGap) : 0.0f;
-    const auto closeRow = onClose != nullptr ? itemHeight + itemGap : 0.0f;
+    const auto footer = (onClose != nullptr || deviceErrorLabel.isVisible()) ? itemHeight + itemGap : 0.0f;
 
-    return margin * 2.0f + audioRows + midiRows + closeRow;
+    return margin * 2.0f + audioRows + midiRows + footer;
 }
 
 bool AudioDeviceManagerPanel::hasShadow() const noexcept

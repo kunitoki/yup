@@ -25,8 +25,8 @@ namespace yup
 //==============================================================================
 /** A composable panel for configuring an AudioDeviceManager.
 
-    Changes are applied to the AudioDeviceManager immediately as the user
-    makes selections — no Apply button required.
+    The panel applies each selection immediately and displays the first line
+    of any setup error until the next successful selection.
 
     Embed in an AudioDeviceManagerWindow or add directly to any Component. Once it
     has a parent, the panel draws itself as a rounded card with a soft drop shadow,
@@ -84,6 +84,7 @@ private:
     void populateFromManager();
     void repopulateDeviceDependent();
     void applyToManager();
+    void setDeviceError (const String& message);
     void handleAsyncUpdate() override;
     void listsChanged();
     std::array<int, 3> getNaturalListRows() const;
@@ -113,6 +114,7 @@ private:
     RateBufferSelector rateBufferSelector;
     std::optional<MidiSection> midiSection;
     TextButton closeButton;
+    Label deviceErrorLabel;
 
     YUP_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioDeviceManagerPanel)
 };

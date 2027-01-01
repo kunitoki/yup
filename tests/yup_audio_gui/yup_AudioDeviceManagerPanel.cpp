@@ -369,13 +369,73 @@ TEST_F (AudioDeviceManagerPanelTests, ConstructsWithUnopenedManagerWithoutCrash)
     EXPECT_GT (panel.getNumChildComponents(), 0);
 }
 
+TEST_F (AudioDeviceManagerPanelTests, ShowsSetupFailureUntilNextSuccessfulSelection)
+{
+    struct UnavailableDeviceType final : AudioIODeviceType
+    {
+        UnavailableDeviceType() : AudioIODeviceType ("Test") {}
+
+        void scanForDevices() override {}
+        StringArray getDeviceNames (bool) const override { return { "Busy" }; }
+        int getDefaultDeviceIndex (bool) const override { return 0; }
+        int getIndexOfDevice (AudioIODevice*, bool) const override { return -1; }
+        bool hasSeparateInputsAndOutputs() const override { return false; }
+        AudioIODevice* createDevice (const String&, const String&) override { return nullptr; }
+    };
+
+    AudioDeviceManager manager;
+    manager.addAudioDeviceType (std::make_unique<UnavailableDeviceType>());
+    AudioDeviceManagerPanel panel (manager, false);
+    const auto height = panel.getPreferredHeight();
+    panel.setBounds (0.0f, 0.0f, 470.0f, height);
+    panel.onPreferredHeightChanged = [&] { panel.setSize (470, panel.getPreferredHeight()); };
+
+    auto* selector = dynamic_cast<DeviceIOSelector*> (panel.getChildComponent (1));
+    ASSERT_NE (nullptr, selector);
+    selector->onDeviceChanged ("Busy", {});
+
+    Label* error = nullptr;
+    for (int i = 0; i < panel.getNumChildComponents(); ++i)
+        if (auto* child = panel.getChildComponent (i); child->getComponentID() == "AudioDeviceSetupError")
+            error = dynamic_cast<Label*> (child);
+
+    ASSERT_NE (nullptr, error);
+    EXPECT_TRUE (error->isVisible());
+    EXPECT_EQ (String ("Can't open the audio device!"), error->getText());
+    EXPECT_FLOAT_EQ (height + AudioDeviceManagerPanel::itemHeight + AudioDeviceManagerPanel::itemGap, panel.getHeight());
+    EXPECT_LE (panel.getChildComponent (4)->getBottom(), error->getY());
+    EXPECT_TRUE (panel.getLocalBounds().contains (error->getBounds()));
+
+    panel.onClose = [] {};
+    panel.resized();
+    auto* close = panel.getChildComponent (5);
+    EXPECT_FLOAT_EQ (panel.getHeight(), panel.getPreferredHeight());
+    EXPECT_FLOAT_EQ (close->getY(), error->getY());
+    EXPECT_LE (error->getRight(), close->getX());
+
+    selector->onDeviceChanged ("Missing", {});
+    EXPECT_EQ (String ("No such device: Missing"), error->getText());
+
+    panel.onClose = nullptr;
+    selector->onDeviceChanged ({}, {});
+    EXPECT_FALSE (error->isVisible());
+    EXPECT_TRUE (error->getText().isEmpty());
+    EXPECT_FLOAT_EQ (height, panel.getHeight());
+
+    auto* type = dynamic_cast<DeviceTypeSelector*> (panel.getChildComponent (0));
+    ASSERT_NE (nullptr, type);
+    type->onTypeChanged ("Test");
+    EXPECT_TRUE (error->isVisible());
+    EXPECT_EQ (String ("No audio device is open."), error->getText());
+}
+
 TEST_F (AudioDeviceManagerPanelTests, HasExpectedChildComponentCount)
 {
     AudioDeviceManager manager;
     AudioDeviceManagerPanel panel (manager);
-    // 7 direct children: type selector, IO selector, 2x channel section,
-    // rate+buffer selector, MIDI section, close button
-    EXPECT_EQ (panel.getNumChildComponents(), 7);
+    // 8 direct children: type selector, IO selector, 2x channel section,
+    // rate+buffer selector, MIDI section, close button, error label
+    EXPECT_EQ (panel.getNumChildComponents(), 8);
 }
 
 TEST_F (AudioDeviceManagerPanelTests, AudioOnlyPanelFitsCloseButtonImmediatelyAfterBufferSelector)
@@ -385,7 +445,7 @@ TEST_F (AudioDeviceManagerPanelTests, AudioOnlyPanelFitsCloseButtonImmediatelyAf
     panel.onClose = [] {};
     panel.setBounds (0.0f, 0.0f, 470.0f, panel.getPreferredHeight());
 
-    ASSERT_EQ (6, panel.getNumChildComponents());
+    ASSERT_EQ (7, panel.getNumChildComponents());
     auto* selector = dynamic_cast<RateBufferSelector*> (panel.getChildComponent (4));
     auto* close = dynamic_cast<TextButton*> (panel.getChildComponent (5));
     ASSERT_NE (nullptr, selector);
