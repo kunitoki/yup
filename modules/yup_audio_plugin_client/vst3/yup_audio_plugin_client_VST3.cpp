@@ -2411,10 +2411,9 @@ public:
             return kResultFalse;
 
         if (data.processContext != nullptr)
-        {
             processContext = *data.processContext;
-            processor->setOfflineProcessing ((processContext.state & Vst::kOfflineProcessing) != 0);
-        }
+
+        processor->setOfflineProcessing (data.processMode == Vst::kOffline);
 
         const int32 lastSampleOffset = jmax (0, data.numSamples - 1);
 

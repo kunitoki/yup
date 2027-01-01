@@ -775,7 +775,7 @@ protected:
     }
 
     // Runs one process block without any parameter changes
-    float processBlock()
+    float processBlock (Steinberg::Vst::ProcessContext* context = nullptr, Steinberg::int32 mode = Steinberg::Vst::kRealtime)
     {
         float outputData[2][64] = {};
         outputData[1][63] = 1.0f;
@@ -788,7 +788,8 @@ protected:
         Steinberg::Vst::AudioBusBuffers outputs[] = { outputBus };
 
         Steinberg::Vst::ProcessData data {};
-        data.processMode = Steinberg::Vst::kRealtime;
+        data.processMode = mode;
+        data.processContext = context;
         data.symbolicSampleSize = Steinberg::Vst::kSample32;
         data.numSamples = 64;
         data.numOutputs = 1;
@@ -803,6 +804,34 @@ protected:
     Steinberg::Vst::IAudioProcessor* audioProcessor = nullptr;
     TestPluginProcessor* processor = nullptr;
 };
+
+TEST_F (VST3BypassTests, PlayingInRealtimeKeepsOfflineProcessingDisabled)
+{
+    Steinberg::Vst::ProcessContext context {};
+    context.sampleRate = 44100.0;
+    context.state = Steinberg::Vst::ProcessContext::kPlaying;
+    processBlock (&context);
+    EXPECT_FALSE (processor->isOfflineProcessing());
+}
+
+TEST_F (VST3BypassTests, OfflineProcessingIsIndependentOfTransport)
+{
+    ASSERT_EQ (Steinberg::kResultOk, component->setActive (false));
+    Steinberg::Vst::ProcessSetup setup {};
+    setup.sampleRate = 44100.0;
+    setup.maxSamplesPerBlock = 512;
+    setup.processMode = Steinberg::Vst::kOffline;
+    setup.symbolicSampleSize = Steinberg::Vst::kSample32;
+    ASSERT_EQ (Steinberg::kResultOk, audioProcessor->setupProcessing (setup));
+    ASSERT_EQ (Steinberg::kResultOk, component->setActive (true));
+
+    Steinberg::Vst::ProcessContext context {};
+    context.sampleRate = setup.sampleRate;
+    processBlock (&context, setup.processMode);
+    EXPECT_TRUE (processor->isOfflineProcessing());
+    processBlock (nullptr, setup.processMode);
+    EXPECT_TRUE (processor->isOfflineProcessing());
+}
 
 TEST_F (VST3BypassTests, SetupAndActivationPrepareOnlyOnce)
 {
