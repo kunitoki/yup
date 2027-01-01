@@ -22,6 +22,7 @@ Dates for past versions follow the version changes in the repository.
 - Closing a models file after discarding edits refreshes the preview from disk.
 - Saving a valid document no longer intermittently clears the preview and its target picker.
 - The preview keeps the last working interface instead of flashing "Nothing to preview" while typing an incomplete declaration.
+- Closing the YUI document cancels pending preview updates and invalidates model saves from the old preview.
 
 ## [3.0.0] - 2026-12-15
 
