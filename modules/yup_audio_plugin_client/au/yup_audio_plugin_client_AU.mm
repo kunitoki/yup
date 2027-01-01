@@ -1278,7 +1278,8 @@ private:
         notifyTail = 1 << 1,
         notifyParameterValues = 1 << 2,
         notifyParameterInfo = 1 << 3,
-        notifyPreset = 1 << 4
+        notifyPreset = 1 << 4,
+        notifyState = 1 << 5
     };
 
     // May be called from any thread, notifications are delivered on the main thread
@@ -1293,6 +1294,7 @@ private:
         flags |= details.parameterValuesChanged ? notifyParameterValues : 0u;
         flags |= details.parameterInfoChanged ? notifyParameterInfo : 0u;
         flags |= details.programChanged ? notifyPreset : 0u;
+        flags |= details.nonParameterStateChanged ? notifyState : 0u;
 
         if (flags == 0 || pendingNotifications.fetch_or (flags) != 0)
             return;
@@ -1339,6 +1341,9 @@ private:
 
         if ((flags & notifyPreset) != 0)
             updatePresentPreset();
+
+        if ((flags & notifyState) != 0)
+            PropertyChanged (kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global, 0);
     }
 
     void updatePresentPreset()
