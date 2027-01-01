@@ -39,6 +39,7 @@ const Identifier switchThumbSizePropertyId ("thumbSize");
 const Identifier SwitchButton::Style::switchColorId = "switchButtonSwitch";
 const Identifier SwitchButton::Style::switchOffBackgroundColorId = "switchButtonOffBackground";
 const Identifier SwitchButton::Style::switchOnBackgroundColorId = "switchButtonOnBackground";
+const Identifier SwitchButton::Style::focusedOutlineColorId = "switchButtonFocusedOutline";
 const Identifier SwitchButton::Style::cornerRadiusId = "switchButtonCornerRadius";
 const Identifier SwitchButton::Style::thumbInsetId = "switchButtonThumbInset";
 const Identifier SwitchButton::Style::thumbSizeId = "switchButtonThumbSize";
@@ -51,6 +52,7 @@ const ComponentTypeInfo& SwitchButton::getClassTypeInfo()
                                  .color ("switchColor", Style::switchColorId)
                                  .color ("switchOffBackgroundColor", Style::switchOffBackgroundColorId)
                                  .color ("switchOnBackgroundColor", Style::switchOnBackgroundColorId)
+                                 .color ("focusedOutlineColor", Style::focusedOutlineColorId)
                                  .number ("cornerRadius", Style::cornerRadiusId, {}, "The corner radius, unset for a pill.")
                                  .number ("thumbInset", Style::thumbInsetId, 4.0, "The inset of the handle inside its slot.")
                                  .number (switchThumbSizePropertyId, Style::thumbSizeId, 28.0, "The thickness of the switch, which is twice as long: it keeps this size in a larger component and is centered in it.")

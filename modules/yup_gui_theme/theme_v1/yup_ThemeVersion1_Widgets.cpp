@@ -26,12 +26,17 @@ namespace
 
 //==============================================================================
 
-void paintFocusOutline (Graphics& g, const ApplicationTheme& theme, const Component& component, Rectangle<float> bounds, float radius)
+template <typename Widget>
+void paintFocusOutline (Graphics& g, const ApplicationTheme& theme, const Widget& component, Rectangle<float> bounds, float radius)
 {
     if (! component.hasKeyboardFocus())
         return;
 
-    g.setStrokeColor (theme.getPalette (component).getColor (PaletteRole::accent));
+    const auto color = theme.findColor (component, Widget::Style::focusedOutlineColorId).value_or (theme.getPalette (component).getColor (PaletteRole::accent));
+    if (color.isTransparent())
+        return;
+
+    g.setStrokeColor (color);
     g.setStrokeWidth (2.0f);
     g.strokeRoundedRect (bounds.reduced (1.0f), radius);
 }
@@ -417,7 +422,7 @@ void paintTextButton (Graphics& g, const ApplicationTheme& theme, const TextButt
 
     // Draw modern outline
     Color outlineColor = b.hasKeyboardFocus()
-                           ? theme.findColor (b, TextButton::Style::outlineFocusedColorId).value_or (palette.getColor (PaletteRole::accent))
+                           ? theme.findColor (b, TextButton::Style::focusedOutlineColorId).value_or (palette.getColor (PaletteRole::accent))
                            : theme.findColor (b, TextButton::Style::outlineColorId).value_or (palette.getColor (PaletteRole::outline));
     g.setStrokeColor (outlineColor);
 
@@ -474,7 +479,7 @@ void paintToggleButton (Graphics& g, const ApplicationTheme& theme, const Toggle
 
     const bool focused = b.hasKeyboardFocus();
     if (focused)
-        borderColor = palette.getColor (b.getToggleState() ? PaletteRole::onAccent : PaletteRole::accent);
+        borderColor = theme.findColor (b, ToggleButton::Style::focusedOutlineColorId).value_or (palette.getColor (b.getToggleState() ? PaletteRole::onAccent : PaletteRole::accent));
 
     g.setStrokeColor (borderColor);
     g.setStrokeWidth (CuratedGeometry::getOutlineWidth (b, focused));
@@ -551,7 +556,7 @@ void paintComboBox (Graphics& g, const ApplicationTheme& theme, const ComboBox& 
     // Draw border
     const bool hasFocus = c.hasKeyboardFocus() || c.isPopupShown();
     auto outlineColor = hasFocus
-                          ? theme.findColor (c, ComboBox::Style::focusedBorderColorId).value_or (palette.getColor (PaletteRole::accent))
+                          ? theme.findColor (c, ComboBox::Style::focusedOutlineColorId).value_or (palette.getColor (PaletteRole::accent))
                           : theme.findColor (c, ComboBox::Style::borderColorId).value_or (palette.getColor (PaletteRole::outline));
 
     g.setStrokeColor (outlineColor);
@@ -707,9 +712,14 @@ void paintJoystickComponent (Graphics& g, const ApplicationTheme& theme, const J
         g.strokeLine (bounds.getX(), thumb.getY(), bounds.getRight(), thumb.getY());
         g.strokeLine (thumb.getX(), bounds.getY(), thumb.getX(), bounds.getBottom());
 
-        const auto outlineColor = joystick.hasKeyboardFocus() ? palette.getColor (PaletteRole::accent) : theme.findColor (joystick, JoystickComponent::Style::outlineColorId).value_or (palette.getColor (PaletteRole::outline));
-        g.setStrokeColor (outlineColor);
-        g.strokeRoundedRect (bounds.reduced (0.5f), 4.0f);
+        const auto outlineColor = joystick.hasKeyboardFocus()
+                                    ? theme.findColor (joystick, JoystickComponent::Style::focusedOutlineColorId).value_or (palette.getColor (PaletteRole::accent))
+                                    : theme.findColor (joystick, JoystickComponent::Style::outlineColorId).value_or (palette.getColor (PaletteRole::outline));
+        if (! outlineColor.isTransparent())
+        {
+            g.setStrokeColor (outlineColor);
+            g.strokeRoundedRect (bounds.reduced (0.5f), 4.0f);
+        }
     }
 
     Color thumbColor;
@@ -1081,7 +1091,7 @@ void paintTabBar (Graphics& g, const ApplicationTheme& theme, const TabBar& bar)
     auto bounds = bar.getLocalBounds();
     const auto indicator = bar.getIndicatorBounds();
     const auto trackColor = theme.findColor (bar, TabBar::Style::trackColorId).value_or (palette.getColor (PaletteRole::surface));
-    const auto focusColor = theme.findColor (bar, TabBar::Style::focusOutlineColorId).value_or (palette.getColor (PaletteRole::accent));
+    const auto focusColor = theme.findColor (bar, TabBar::Style::focusedOutlineColorId).value_or (palette.getColor (PaletteRole::accent));
 
     if (bar.getVariant() == TabBar::Variant::pill)
     {
@@ -1248,13 +1258,14 @@ void mapWidgetsPaletteThemeVersion1 (const ThemePalette& palette, ApplicationThe
     set (Slider::Style::thumbOverColorId, accent.brighter (0.3f));
     set (Slider::Style::thumbDownColorId, accent.darker (0.2f));
     set (Slider::Style::textColorId, text);
+    set (Slider::Style::focusedOutlineColorId, accent);
 
     set (TextButton::Style::backgroundColorId, surfaceRaised);
     set (TextButton::Style::backgroundPressedColorId, accent);
     set (TextButton::Style::textColorId, text);
     set (TextButton::Style::textPressedColorId, onAccent);
     set (TextButton::Style::outlineColorId, outline);
-    set (TextButton::Style::outlineFocusedColorId, accent);
+    set (TextButton::Style::focusedOutlineColorId, accent);
 
     set (ToggleButton::Style::backgroundColorId, surfaceRaised);
     set (ToggleButton::Style::backgroundToggledColorId, accent);
@@ -1266,6 +1277,7 @@ void mapWidgetsPaletteThemeVersion1 (const ThemePalette& palette, ApplicationThe
     set (SwitchButton::Style::switchOffBackgroundColorId, surfaceRaised);
     set (SwitchButton::Style::switchOnBackgroundColorId, accent);
     set (SwitchButton::Style::switchColorId, lightest);
+    set (SwitchButton::Style::focusedOutlineColorId, accent);
 
     set (TextEditor::Style::backgroundColorId, surface);
     set (TextEditor::Style::textColorId, text);
@@ -1278,7 +1290,7 @@ void mapWidgetsPaletteThemeVersion1 (const ThemePalette& palette, ApplicationThe
     set (ComboBox::Style::textColorId, text);
     set (ComboBox::Style::arrowColorId, textMuted);
     set (ComboBox::Style::borderColorId, outline);
-    set (ComboBox::Style::focusedBorderColorId, accent);
+    set (ComboBox::Style::focusedOutlineColorId, accent);
 
     set (Label::Style::textFillColorId, text);
     set (Label::Style::textStrokeColorId, Colors::transparentBlack);
@@ -1301,6 +1313,7 @@ void mapWidgetsPaletteThemeVersion1 (const ThemePalette& palette, ApplicationThe
 
     set (JoystickComponent::Style::backgroundColorId, surface);
     set (JoystickComponent::Style::outlineColorId, outline);
+    set (JoystickComponent::Style::focusedOutlineColorId, accent);
     set (JoystickComponent::Style::guideColorId, textMuted.withAlpha (0.35f));
     set (JoystickComponent::Style::thumbColorId, text);
     set (JoystickComponent::Style::thumbOverColorId, accent.withAlpha (0.85f));
@@ -1329,7 +1342,7 @@ void mapWidgetsPaletteThemeVersion1 (const ThemePalette& palette, ApplicationThe
     set (TabBar::Style::trackColorId, surface);
     set (TabBar::Style::indicatorColorId, surfaceRaised);
     set (TabBar::Style::underlineColorId, accent);
-    set (TabBar::Style::focusOutlineColorId, accent);
+    set (TabBar::Style::focusedOutlineColorId, accent);
 
     set (TabButton::Style::textColorId, textMuted);
     set (TabButton::Style::textSelectedColorId, text);

@@ -43,7 +43,7 @@ style {
     .brand               { backgroundColor: brand; textColor: #1b1b1e; }
     #reset               { textColor: #ff5544; outlineColor: #ff5544; }
     [text="[text]"]      { cornerRadius: 16; }
-    .bar > ToggleButton  { cornerRadius: 0; }
+    .bar > ToggleButton  { cornerRadius: 0; focusedOutlineColor: brand; }
     ToggleButton:checked { backgroundToggledColor: #2e9e5b; }
     :disabled            { opacity: 0.35; }
 
@@ -84,8 +84,8 @@ style {
     .gray   { filter: grayscale(100%); }
 
     // The geometry of the widgets of the theme
-    .styled Slider       { trackWidth: 10; thumbSize: 24; }
-    .styled SwitchButton { cornerRadius: 4; thumbInset: 7; }
+    .styled Slider       { trackWidth: 10; thumbSize: 24; focusedOutlineColor: brand; }
+    .styled SwitchButton { cornerRadius: 4; thumbInset: 7; focusedOutlineColor: brand; }
     .styled TextButton   { cornerRadius: 16; outlineWidth: 2; }
 }
 

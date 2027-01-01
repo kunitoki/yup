@@ -44,7 +44,7 @@ const Identifier ComboBox::Style::backgroundColorId = "comboBoxBackground";
 const Identifier ComboBox::Style::textColorId = "comboBoxText";
 const Identifier ComboBox::Style::borderColorId = "comboBoxBorder";
 const Identifier ComboBox::Style::arrowColorId = "comboBoxArrow";
-const Identifier ComboBox::Style::focusedBorderColorId = "comboBoxFocusedBorder";
+const Identifier ComboBox::Style::focusedOutlineColorId = "comboBoxFocusedOutline";
 const Identifier ComboBox::Style::cornerRadiusId = "comboBoxCornerRadius";
 const Identifier ComboBox::Style::outlineWidthId = "comboBoxOutlineWidth";
 const Identifier ComboBox::Style::focusedOutlineWidthId = "comboBoxFocusedOutlineWidth";
@@ -59,7 +59,7 @@ const ComponentTypeInfo& ComboBox::getClassTypeInfo()
                                  .color ("textColor", Style::textColorId)
                                  .color ("borderColor", Style::borderColorId)
                                  .color ("arrowColor", Style::arrowColorId)
-                                 .color ("focusedBorderColor", Style::focusedBorderColorId)
+                                 .color ("focusedOutlineColor", Style::focusedOutlineColorId)
                                  .number ("cornerRadius", Style::cornerRadiusId, 4.0, "The corner radius.")
                                  .number ("outlineWidth", Style::outlineWidthId, 1.0, "The outline width.")
                                  .number ("focusedOutlineWidth", Style::focusedOutlineWidthId, 2.0, "The outline width when focused.")

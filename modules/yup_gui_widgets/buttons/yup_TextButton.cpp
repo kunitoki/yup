@@ -29,7 +29,7 @@ const Identifier TextButton::Style::backgroundPressedColorId = "textButtonBackgr
 const Identifier TextButton::Style::textColorId = "textButtonText";
 const Identifier TextButton::Style::textPressedColorId = "textButtonTextPressed";
 const Identifier TextButton::Style::outlineColorId = "textButtonOutline";
-const Identifier TextButton::Style::outlineFocusedColorId = "textButtonOutlineFocused";
+const Identifier TextButton::Style::focusedOutlineColorId = "textButtonFocusedOutline";
 const Identifier TextButton::Style::cornerRadiusId = "textButtonCornerRadius";
 const Identifier TextButton::Style::outlineWidthId = "textButtonOutlineWidth";
 const Identifier TextButton::Style::focusedOutlineWidthId = "textButtonFocusedOutlineWidth";
@@ -45,7 +45,7 @@ const ComponentTypeInfo& TextButton::getClassTypeInfo()
                                  .color ("textColor", Style::textColorId)
                                  .color ("textPressedColor", Style::textPressedColorId)
                                  .color ("outlineColor", Style::outlineColorId)
-                                 .color ("outlineFocusedColor", Style::outlineFocusedColorId)
+                                 .color ("focusedOutlineColor", Style::focusedOutlineColorId)
                                  .number ("cornerRadius", Style::cornerRadiusId, 4.0, "The corner radius.")
                                  .number ("outlineWidth", Style::outlineWidthId, 1.0, "The outline width.")
                                  .number ("focusedOutlineWidth", Style::focusedOutlineWidthId, 2.0, "The outline width when focused.")

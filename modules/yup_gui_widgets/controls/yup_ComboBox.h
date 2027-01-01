@@ -193,7 +193,7 @@ public:
         static const Identifier textColorId;           /**< Text color */
         static const Identifier borderColorId;         /**< Border color */
         static const Identifier arrowColorId;          /**< Arrow color */
-        static const Identifier focusedBorderColorId;  /**< Border color when focused */
+        static const Identifier focusedOutlineColorId;  /**< Border color when focused */
 
         static const Identifier cornerRadiusId;        /**< Corner radius, 4 by default */
         static const Identifier outlineWidthId;        /**< Border width, 1 by default */

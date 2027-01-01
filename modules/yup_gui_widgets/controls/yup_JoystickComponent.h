@@ -202,6 +202,7 @@ public:
     {
         static const Identifier backgroundColorId;
         static const Identifier outlineColorId;
+        static const Identifier focusedOutlineColorId; /**< Keyboard focus outline color */
         static const Identifier guideColorId;
         static const Identifier thumbColorId;
         static const Identifier thumbOverColorId;

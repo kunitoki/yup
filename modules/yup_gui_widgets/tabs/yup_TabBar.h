@@ -301,7 +301,7 @@ public:
         static inline const Identifier trackColorId { "tabBarTrack" };
         static inline const Identifier indicatorColorId { "tabBarIndicator" };
         static inline const Identifier underlineColorId { "tabBarUnderline" };
-        static inline const Identifier focusOutlineColorId { "tabBarFocusOutline" };
+        static inline const Identifier focusedOutlineColorId { "tabBarFocusedOutline" };
     };
 
     //==============================================================================

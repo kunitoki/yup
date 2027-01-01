@@ -99,6 +99,7 @@ void addAxisProperties (ComponentTypeBuilder<JoystickComponent>& builder, Joysti
 //==============================================================================
 const Identifier JoystickComponent::Style::backgroundColorId { "joystickBackground" };
 const Identifier JoystickComponent::Style::outlineColorId { "joystickOutline" };
+const Identifier JoystickComponent::Style::focusedOutlineColorId { "joystickFocusedOutline" };
 const Identifier JoystickComponent::Style::guideColorId { "joystickGuide" };
 const Identifier JoystickComponent::Style::thumbColorId { "joystickThumb" };
 const Identifier JoystickComponent::Style::thumbOverColorId { "joystickThumbOver" };
@@ -113,6 +114,7 @@ const ComponentTypeInfo& JoystickComponent::getClassTypeInfo()
 
         builder.color ("backgroundColor", Style::backgroundColorId)
             .color ("outlineColor", Style::outlineColorId)
+            .color ("focusedOutlineColor", Style::focusedOutlineColorId)
             .color ("guideColor", Style::guideColorId)
             .color ("thumbColor", Style::thumbColorId)
             .color ("thumbOverColor", Style::thumbOverColorId)

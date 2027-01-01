@@ -219,7 +219,7 @@ def test_style_ids_are_exposed():
     assert str(yup.ComboBox.Style.textColorId) == "comboBoxText"
     assert str(yup.ComboBox.Style.borderColorId) == "comboBoxBorder"
     assert str(yup.ComboBox.Style.arrowColorId) == "comboBoxArrow"
-    assert str(yup.ComboBox.Style.focusedBorderColorId) == "comboBoxFocusedBorder"
+    assert str(yup.ComboBox.Style.focusedOutlineColorId) == "comboBoxFocusedOutline"
 
 
 def test_style_is_not_constructible():

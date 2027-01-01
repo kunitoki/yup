@@ -487,13 +487,18 @@ protected:
         return counter.numPaths;
     }
 
-    void expectFocusOutline (Component& component)
+    template <typename Widget>
+    void expectFocusOutline (Widget& component)
     {
         ComponentTestHelper<Component>::attachMockNative (component);
         const auto unfocused = countPaths (component);
         EXPECT_GT (unfocused, 0);
         component.takeKeyboardFocus();
         EXPECT_GT (countPaths (component), unfocused);
+        component.setColor (Widget::Style::focusedOutlineColorId, Colors::transparentBlack);
+        EXPECT_EQ (countPaths (component), unfocused);
+        EXPECT_TRUE (component.hasKeyboardFocus());
+        component.setColor (Widget::Style::focusedOutlineColorId, std::nullopt);
         component.leaveKeyboardFocus();
         EXPECT_EQ (countPaths (component), unfocused);
     }
@@ -572,6 +577,20 @@ TEST_F (ThemeVersion1PaintTests, JoystickGrabbedByItsThumbPaintsNoGuides)
 
     joystick.setGrabMode (JoystickComponent::GrabMode::anywhere);
     EXPECT_GT (countPaths (joystick), 1);
+}
+
+TEST_F (ThemeVersion1PaintTests, TransparentFocusedOutlineKeepsJoystickIdleOutline)
+{
+    JoystickComponent joystick;
+    joystick.setBounds (0.0f, 0.0f, 120.0f, 120.0f);
+    joystick.setGrabMode (JoystickComponent::GrabMode::anywhere);
+    ComponentTestHelper<Component>::attachMockNative (joystick);
+    joystick.setColor (JoystickComponent::Style::focusedOutlineColorId, Colors::transparentBlack);
+    const auto unfocused = countPaths (joystick);
+    joystick.takeKeyboardFocus();
+    EXPECT_EQ (countPaths (joystick), unfocused - 1);
+    joystick.leaveKeyboardFocus();
+    EXPECT_EQ (countPaths (joystick), unfocused);
 }
 
 TEST_F (ThemeVersion1PaintTests, ResizableDividerPaintsItsGripAsAPillOrThreeDots)

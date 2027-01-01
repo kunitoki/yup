@@ -58,7 +58,7 @@ public:
         static const Identifier textColorId;
         static const Identifier textPressedColorId;
         static const Identifier outlineColorId;
-        static const Identifier outlineFocusedColorId;
+        static const Identifier focusedOutlineColorId;
 
         static const Identifier cornerRadiusId;        /**< Corner radius, 4 by default */
         static const Identifier outlineWidthId;        /**< Outline width, 1 by default */
