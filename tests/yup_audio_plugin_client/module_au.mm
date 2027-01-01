@@ -795,3 +795,19 @@ TEST_F (AUNegotiationTests, LatencyChangeNotifiesPropertyListeners)
     EXPECT_EQ (1, notifications);
     AudioUnitRemovePropertyListenerWithUserData (audioUnit, kAudioUnitProperty_Latency, listener, &notifications);
 }
+
+TEST_F (AUNegotiationTests, NonParameterStateChangeNotifiesPropertyListeners)
+{
+    int notifications = 0;
+    const auto listener = [] (void* userData, AudioUnit, AudioUnitPropertyID, AudioUnitScope, AudioUnitElement)
+    {
+        ++*static_cast<int*> (userData);
+    };
+
+    ASSERT_EQ (noErr, AudioUnitAddPropertyListener (audioUnit, kAudioUnitProperty_ClassInfo, listener, &notifications));
+
+    processor->updateHostDisplay (yup::AudioProcessorBase::ChangeDetails().withNonParameterStateChanged (true));
+
+    EXPECT_EQ (1, notifications);
+    AudioUnitRemovePropertyListenerWithUserData (audioUnit, kAudioUnitProperty_ClassInfo, listener, &notifications);
+}
