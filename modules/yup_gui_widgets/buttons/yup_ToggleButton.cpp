@@ -30,6 +30,7 @@ const Identifier ToggleButton::Style::textColorId = "toggleButtonText";
 const Identifier ToggleButton::Style::textToggledColorId = "toggleButtonTextToggled";
 const Identifier ToggleButton::Style::borderColorId = "toggleButtonBorder";
 const Identifier ToggleButton::Style::borderToggledColorId = "toggleButtonBorderToggled";
+const Identifier ToggleButton::Style::focusedOutlineColorId = "toggleButtonFocusedOutline";
 const Identifier ToggleButton::Style::cornerRadiusId = "toggleButtonCornerRadius";
 const Identifier ToggleButton::Style::outlineWidthId = "toggleButtonOutlineWidth";
 const Identifier ToggleButton::Style::focusedOutlineWidthId = "toggleButtonFocusedOutlineWidth";
@@ -46,6 +47,7 @@ const ComponentTypeInfo& ToggleButton::getClassTypeInfo()
                                  .color ("textToggledColor", Style::textToggledColorId)
                                  .color ("borderColor", Style::borderColorId)
                                  .color ("borderToggledColor", Style::borderToggledColorId)
+                                 .color ("focusedOutlineColor", Style::focusedOutlineColorId)
                                  .number ("cornerRadius", Style::cornerRadiusId, 4.0, "The corner radius.")
                                  .number ("outlineWidth", Style::outlineWidthId, 1.0, "The outline width.")
                                  .number ("focusedOutlineWidth", Style::focusedOutlineWidthId, 2.0, "The outline width when focused.")

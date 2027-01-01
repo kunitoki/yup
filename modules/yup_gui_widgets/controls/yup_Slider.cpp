@@ -107,6 +107,7 @@ const Identifier Slider::Style::thumbColorId { "sliderThumbColorId" };
 const Identifier Slider::Style::thumbOverColorId { "sliderThumbOverColorId" };
 const Identifier Slider::Style::thumbDownColorId { "sliderThumbDownColorId" };
 const Identifier Slider::Style::textColorId { "sliderTextColorId" };
+const Identifier Slider::Style::focusedOutlineColorId { "sliderFocusedOutlineColorId" };
 const Identifier Slider::Style::trackWidthId { "sliderTrackWidthId" };
 const Identifier Slider::Style::thumbSizeId { "sliderThumbSizeId" };
 const Identifier Slider::Style::rotaryInsetId { "sliderRotaryInsetId" };
@@ -129,6 +130,7 @@ const ComponentTypeInfo& Slider::getClassTypeInfo()
                                  .color ("thumbOverColor", Style::thumbOverColorId)
                                  .color ("thumbDownColor", Style::thumbDownColorId)
                                  .color ("textColor", Style::textColorId)
+                                 .color ("focusedOutlineColor", Style::focusedOutlineColorId)
                                  .number ("trackWidth", Style::trackWidthId, 4.0, "The thickness of the linear track.")
                                  .number ("thumbSize", Style::thumbSizeId, 16.0, "The diameter of the linear thumbs.")
                                  .number ("rotaryInset", Style::rotaryInsetId, 0.1, "The inset of the rotary dial, as a proportion of the smaller side.")

@@ -858,7 +858,7 @@ void registerYupGuiWidgetsBindings (py::module_& m)
     tabBarStyle.attr ("trackColorId") = TabBar::Style::trackColorId;
     tabBarStyle.attr ("indicatorColorId") = TabBar::Style::indicatorColorId;
     tabBarStyle.attr ("underlineColorId") = TabBar::Style::underlineColorId;
-    tabBarStyle.attr ("focusOutlineColorId") = TabBar::Style::focusOutlineColorId;
+    tabBarStyle.attr ("focusedOutlineColorId") = TabBar::Style::focusedOutlineColorId;
 
     // ============================================================================================ yup::TabComponent
 
@@ -927,7 +927,7 @@ void registerYupGuiWidgetsBindings (py::module_& m)
     comboBoxStyle.attr ("textColorId") = ComboBox::Style::textColorId;
     comboBoxStyle.attr ("borderColorId") = ComboBox::Style::borderColorId;
     comboBoxStyle.attr ("arrowColorId") = ComboBox::Style::arrowColorId;
-    comboBoxStyle.attr ("focusedBorderColorId") = ComboBox::Style::focusedBorderColorId;
+    comboBoxStyle.attr ("focusedOutlineColorId") = ComboBox::Style::focusedOutlineColorId;
     comboBoxStyle.attr ("cornerRadiusId") = ComboBox::Style::cornerRadiusId;
     comboBoxStyle.attr ("outlineWidthId") = ComboBox::Style::outlineWidthId;
     comboBoxStyle.attr ("focusedOutlineWidthId") = ComboBox::Style::focusedOutlineWidthId;

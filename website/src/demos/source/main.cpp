@@ -96,6 +96,14 @@ public:
     void initialise (const yup::String&) override
     {
         applyPalette (coldPalette);
+        yup::ApplicationTheme::getGlobalTheme()->setColors ({
+            { yup::Slider::Style::focusedOutlineColorId, yup::Colors::transparentBlack },
+            { yup::SwitchButton::Style::focusedOutlineColorId, yup::Colors::transparentBlack },
+            { yup::ToggleButton::Style::focusedOutlineColorId, yup::Colors::transparentBlack },
+            { yup::TabBar::Style::focusedOutlineColorId, yup::Colors::transparentBlack },
+            { yup::ComboBox::Style::focusedOutlineColorId, yup::Colors::transparentBlack },
+            { yup::TextEditor::Style::focusedOutlineColorId, yup::Colors::transparentBlack }
+        });
 
         yup::MessageManager::callAsync ([this]
         {

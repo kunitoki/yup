@@ -84,6 +84,7 @@ public:
         static const Identifier textToggledColorId;
         static const Identifier borderColorId;
         static const Identifier borderToggledColorId;
+        static const Identifier focusedOutlineColorId; /**< Keyboard focus outline color */
 
         static const Identifier cornerRadiusId;        /**< Corner radius, 4 by default */
         static const Identifier outlineWidthId;        /**< Border width, 1 by default */

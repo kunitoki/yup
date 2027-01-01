@@ -146,7 +146,7 @@ for how colors resolve.
 
 | Style | IDs |
 | --- | --- |
-| `TabBar::Style` | `trackColorId`, `indicatorColorId`, `underlineColorId`, `focusOutlineColorId` |
+| `TabBar::Style` | `trackColorId`, `indicatorColorId`, `underlineColorId`, `focusedOutlineColorId` |
 | `TabButton::Style` | `textColorId`, `textSelectedColorId`, `hoveredBackgroundColorId`, `closeButtonColorId` |
 
 Colors set on a bar also apply to its tabs, since color lookups walk up the

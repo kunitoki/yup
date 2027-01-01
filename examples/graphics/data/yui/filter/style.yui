@@ -118,7 +118,7 @@ style {
         textColor: palette.text;
         borderColor: palette.outline;
         arrowColor: palette.textMuted;
-        focusedBorderColor: palette.accent;
+        focusedOutlineColor: palette.accent;
         cornerRadius: 7;
         transition: borderColor 150ms easeOut;
     }

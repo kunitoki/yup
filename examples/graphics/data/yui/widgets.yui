@@ -16,6 +16,7 @@ component Field : Row {
 style {
     .caption { textFillColor: palette.textMuted; }
     .readout { textFillColor: palette.accent; }
+    JoystickComponent { focusedOutlineColor: palette.text; }
 }
 
 Row {

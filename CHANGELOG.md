@@ -52,6 +52,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### UI
 
+- **Breaking**: `TextButton`, `ComboBox` and `TabBar` now use `Style::focusedOutlineColorId` (`focusedOutlineColor` in YUI) instead of `outlineFocusedColorId`, `focusedBorderColorId` and `focusOutlineColorId`, respectively.
 - **Breaking**: YUI requires unquoted enum literals with the full enum name, e.g. `type: LightType.point;`, `mode: PaletteMode.dark;`, `cap: StrokeCap.round;` and `panel.moveFocus (FocusMove.first)`.
 - **Breaking**: YUI models files now use native DataTree JSON or YAML. Generate one with `yup_yui_tool init-models` or **YUI: Initialize Models** in VS Code.
 - Tab and Shift+Tab navigate controls in visual or explicit order. C++ and `.yui` support nested focus groups and optional arrow navigation. A focused `ComboBox` accepts Up and Down to select items and Space or Return to open its menu.
