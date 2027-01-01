@@ -72,6 +72,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Audio
 
+- `AudioDeviceManagerPanel` now displays audio device setup errors and clears them after a successful selection.
 - Emscripten: `AudioDeviceManager::getCpuUsage()` measures callback load when the worklet provides `performance.now()`. The default shell shows browser-reported underruns and average latency where available.
 - Fixed waveform cache cancellation, stale thumbnails, failed builds and peak sizing for long recordings. Fixed MIDI keyboard channel filtering and held notes across input changes and destruction. `AudioDeviceManagerPanel` and `AudioDeviceManagerWindow` can now hide the MIDI section.
 - Fixed `AudioGraphProcessor` losing sidechains, publishing staged edits on latency changes, flushing stale plans and rendering released, suspended or busy nodes. Fixed compensation across missing output channels and rejected overflowing delays.
