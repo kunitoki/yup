@@ -33,6 +33,9 @@
 
 // =============================================================================
 #include <yup_audio_processors/yup_audio_processors.h>
+#include <yup_gui_widgets/yup_gui_widgets.h>
+#include "../mocks/yup_gui.h"
+#include <pluginterfaces/base/keycodes.h>
 #include "yup_TestPluginProcessor.h"
 
 #define YUP_AUDIO_PLUGIN_CREATE_FUNCTION createPluginProcessorVST3
@@ -211,6 +214,79 @@ private:
 // =============================================================================
 
 using namespace yup;
+
+TEST (VST3WrapperTest, HostKeysReachFocusedControlsAndLeaveShortcutsToTheHost)
+{
+    struct Editor final : AudioProcessorEditor
+    {
+        Editor()
+        {
+            button.setBounds (0, 0, 80, 24);
+            slider.setBounds (90, 0, 100, 24);
+            addAndMakeVisible (button);
+            addAndMakeVisible (slider);
+            button.onClick = [this] { ++clicks; };
+        }
+
+        bool isResizable() const override { return false; }
+        Size<int> getPreferredSize() const override { return { 200, 40 }; }
+
+        bool keyUp (const KeyPress& key, const Point<float>&) override
+        {
+            return key.getKey() == KeyPress::enterKey;
+        }
+
+        TextButton button;
+        Slider slider { Slider::LinearHorizontal };
+        int clicks = 0;
+    };
+
+    TestPluginProcessor processor (testPluginBusLayoutWithInactiveSidechain());
+    auto* editor = new Editor();
+    processor.editorFactory = [editor] { return editor; };
+    AudioPluginEditorViewVST3 view (&processor, nullptr);
+    Steinberg::IPlugView& host = view;
+    EXPECT_EQ (Steinberg::kResultFalse, host.onKeyDown (0, Steinberg::KEY_TAB, 0));
+
+    auto* peer = new TestComponentNative (view);
+    peer->embedded = true;
+    ComponentTestHelper<Component>::attachNative (view, peer);
+    view.setVisible (true);
+
+    EXPECT_EQ (Steinberg::kResultTrue, host.onKeyDown (0, Steinberg::KEY_TAB, 0));
+    EXPECT_TRUE (editor->button.hasKeyboardFocus());
+    EXPECT_EQ (Steinberg::kResultTrue, host.onKeyDown (0, Steinberg::KEY_RETURN, 0));
+    EXPECT_EQ (Steinberg::kResultTrue, host.onKeyUp (0, Steinberg::KEY_RETURN, 0));
+    EXPECT_EQ (1, editor->clicks);
+    EXPECT_EQ (Steinberg::kResultFalse, host.onKeyDown ('x', 0, 0));
+    EXPECT_EQ (Steinberg::kResultFalse, host.onKeyDown (0, Steinberg::KEY_TAB, Steinberg::kCommandKey));
+
+    EXPECT_EQ (Steinberg::kResultTrue, host.onKeyDown (0, Steinberg::KEY_TAB, 0));
+    EXPECT_TRUE (editor->slider.hasKeyboardFocus());
+    const auto before = editor->slider.getValue();
+    EXPECT_EQ (Steinberg::kResultFalse, host.onKeyDown (0, Steinberg::KEY_RIGHT, Steinberg::kControlKey));
+    EXPECT_EQ (before, editor->slider.getValue());
+    EXPECT_EQ (Steinberg::kResultTrue, host.onKeyDown (0, Steinberg::KEY_RIGHT, 0));
+    EXPECT_GT (editor->slider.getValue(), before);
+    EXPECT_EQ (Steinberg::kResultFalse, host.onKeyUp (0, Steinberg::KEY_RIGHT, 0));
+
+    // Leaving the embedded editor returns control to the host.
+    EXPECT_EQ (Steinberg::kResultFalse, host.onKeyDown (0, Steinberg::KEY_TAB, 0));
+    EXPECT_EQ (Steinberg::kResultTrue, host.onKeyDown (0, Steinberg::KEY_TAB, Steinberg::kShiftKey));
+    EXPECT_TRUE (editor->button.hasKeyboardFocus());
+    EXPECT_EQ (Steinberg::kResultFalse, host.onKeyDown (0, Steinberg::KEY_TAB, Steinberg::kShiftKey));
+    EXPECT_EQ (Steinberg::kResultTrue, host.onKeyDown (' ', 0, 0));
+    EXPECT_EQ (2, editor->clicks);
+
+    // The previous focus can still be outside a newly opened popup.
+    peer->setFocusBoundary (editor->slider, true);
+    EXPECT_EQ (Steinberg::kResultFalse, host.onKeyDown (0, Steinberg::KEY_SPACE, 0));
+    EXPECT_EQ (2, editor->clicks);
+    EXPECT_EQ (Steinberg::kResultTrue, host.onKeyDown (0, Steinberg::KEY_END, 0));
+    EXPECT_EQ (1.0, editor->slider.getValueNormalised());
+    peer->setFocusBoundary (editor->slider, false);
+    ComponentTestHelper<Component>::detachMockNative (view);
+}
 
 //------------------------------------------------------------------------------
 // Factory tests

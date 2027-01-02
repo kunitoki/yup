@@ -130,6 +130,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Plugins
 
+- VST3 editors now handle navigation and activation keys forwarded by the host. Unhandled keys and command shortcuts stay with the host.
 - Fixed VST3 processors reporting offline rendering during real-time playback.
 - Fixed scan cancellation from callbacks, duplicate bridge preparation, stale playback settings, lost sidechains in double precision and VST3 rendering after failed activation.
 - Fixed rendering while suspended, duplicate VST3 preparation, AUv3 short blocks and reset, LV2 hosting, and LV2 MIDI output and automation timing.

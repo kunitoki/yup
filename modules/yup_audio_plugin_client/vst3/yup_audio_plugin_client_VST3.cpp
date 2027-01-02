@@ -33,6 +33,7 @@
 #include <pluginterfaces/base/ibstream.h>
 #include <pluginterfaces/base/ftypes.h>
 #include <pluginterfaces/base/funknown.h>
+#include <pluginterfaces/base/keycodes.h>
 #include <pluginterfaces/gui/iplugview.h>
 #include <pluginterfaces/gui/iplugviewcontentscalesupport.h>
 #include <pluginterfaces/vst/ivstchannelcontextinfo.h>
@@ -905,6 +906,16 @@ public:
         return kResultTrue;
     }
 
+    tresult PLUGIN_API onKeyDown (char16 key, int16 keyCode, int16 modifiers) override
+    {
+        return dispatchHostKey (key, keyCode, modifiers, true);
+    }
+
+    tresult PLUGIN_API onKeyUp (char16 key, int16 keyCode, int16 modifiers) override
+    {
+        return dispatchHostKey (key, keyCode, modifiers, false);
+    }
+
     tresult PLUGIN_API onFocus (TBool state) override
     {
         if (editor == nullptr)
@@ -992,6 +1003,64 @@ public:
     }
 
 private:
+    tresult dispatchHostKey (char16 character, int16 code, int16 modifiers, bool down)
+    {
+        auto* peer = getNativeComponent();
+        if (editor == nullptr || peer == nullptr || ! isShowing() || (modifiers & ~kShiftKey) != 0)
+            return kResultFalse;
+
+        int key;
+        switch (code)
+        {
+            case KEY_TAB:      key = KeyPress::tabKey; break;
+            case KEY_RETURN:   key = KeyPress::enterKey; break;
+            case KEY_ENTER:    key = KeyPress::kpEnterKey; break;
+            case KEY_SPACE:    key = KeyPress::spaceKey; break;
+            case KEY_ESCAPE:   key = KeyPress::escapeKey; break;
+            case KEY_LEFT:     key = KeyPress::leftKey; break;
+            case KEY_RIGHT:    key = KeyPress::rightKey; break;
+            case KEY_UP:       key = KeyPress::upKey; break;
+            case KEY_DOWN:     key = KeyPress::downKey; break;
+            case KEY_HOME:     key = KeyPress::homeKey; break;
+            case KEY_END:      key = KeyPress::endKey; break;
+            case KEY_PAGEUP:   key = KeyPress::pageUpKey; break;
+            case KEY_PAGEDOWN: key = KeyPress::pageDownKey; break;
+            default:
+                if (character != ' ')
+                    return kResultFalse;
+                key = KeyPress::spaceKey;
+        }
+
+        auto* focused = peer->getFocusedComponent();
+        auto& boundary = peer->getFocusBoundary();
+        auto* target = &boundary == this ? editor.get() : &boundary;
+        if (focused != nullptr && focused->isShowing() && focused->isEnabled())
+        {
+            for (auto* ancestor = focused; ancestor != nullptr; ancestor = ancestor->getParentComponent())
+            {
+                if (ancestor == &boundary)
+                {
+                    target = focused;
+                    break;
+                }
+            }
+        }
+
+        const bool shift = (modifiers & kShiftKey) != 0;
+        const KeyPress press (key, KeyModifiers (shift ? KeyModifiers::shiftMask : 0));
+        const BailOutChecker checker (this);
+        if (target->dispatchKey (press, {}, down))
+            return kResultTrue;
+
+        if (! down || key != KeyPress::tabKey || checker.shouldBailOut() || getNativeComponent() != peer)
+            return kResultFalse;
+
+        if (peer->getFocusedComponent() != focused)
+            return kResultTrue;
+
+        return moveKeyboardFocus (shift ? FocusMove::previous : FocusMove::next) ? kResultTrue : kResultFalse;
+    }
+
     void componentResized (Component& component) override
     {
         if (fittingEditor)
