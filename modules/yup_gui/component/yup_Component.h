@@ -2667,6 +2667,7 @@ private:
     void paintDebugOverlay (Graphics& g, const RectangleList<float>& boundsToRedraw);
 #endif
 
+    friend class AudioPluginEditorViewVST3;
     friend class ComponentNative;
     friend class ComponentDocument;
     friend class ComponentEffect;
